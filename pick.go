@@ -114,7 +114,7 @@ func (m model) pickView() string {
 		"",
 		strings.Join(lines, "\n"),
 		"",
-		styleDim.Render("enter picks it, and labels the issue in Linear   esc cancels"),
+		styleDim.Render("enter picks it, and the agent labels the issue in Linear   esc cancels"),
 	)
 	box := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(1, 3).Render(body)
 	if m.width == 0 || m.height == 0 {

@@ -29,60 +29,67 @@ func runIssueAdopt(cfg Config, tracker Tracker, args []string, out io.Writer) er
 	if len(args) == 2 {
 		dir = args[1]
 	}
-	if err := adopt(cfg, tracker, key, dir, out); err != nil {
+	label, err := adopt(cfg, tracker, key, dir, out)
+	if err != nil {
 		return fmt.Errorf("issue adopt: %w", err)
 	}
-	// adopt has released the workspace's lock: open takes it again.
-	return runIssueOpen(cfg, tracker, []string{key}, out, true)
+	// adopt has released the workspace's lock: open takes it again, and
+	// hands the agent the label adopt picked for an unlabelled issue.
+	open := []string{key}
+	if label != "" {
+		open = append(open, "--repo", label)
+	}
+	return runIssueOpen(cfg, tracker, open, out, true)
 }
 
 // adopt moves the worktree holding dir to the issue's place under the
 // worktrees dir, on a branch that carries the key, with the
 // conversations Claude keeps for it. Everything that can refuse is
 // asked before anything moves, so a refusal leaves the work as it was.
-func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) error {
+// label is the Repo label for open to hand the agent, "" for none.
+func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) (label string, err error) {
 	from, err := git(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return fmt.Errorf("%s is not inside a git worktree", dir)
+		return "", fmt.Errorf("%s is not inside a git worktree", dir)
 	}
 	main, err := mainRepo(from)
 	if err != nil {
-		return err
+		return "", err
 	}
 	repo, label, err := adoptRepo(cfg, tracker, key, main)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if real, err := filepath.EvalSymlinks(repo); err == nil {
 		repo = real // git prints resolved paths
 	}
 	switch {
 	case main != repo:
-		return fmt.Errorf("%s is a worktree of %s, and %s's work goes to %s", from, main, key, repo)
+		return "", fmt.Errorf("%s is a worktree of %s, and %s's work goes to %s", from, main, key, repo)
 	case from == repo:
-		return fmt.Errorf("%s is the main checkout: adopt moves a worktree, and the main checkout stays where it is", from)
+		return "", fmt.Errorf("%s is the main checkout: adopt moves a worktree, and the main checkout stays where it is", from)
 	}
 
 	unlock, err := lockWorkspace(repo, key)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer unlock()
 	if w, _, ok := findIssueWorktree(repo, cfg.WorktreesDir, key); ok && w.Path != from {
-		return fmt.Errorf("%s already has a worktree, %s: owl issue open %s goes there", key, w.Path, key)
+		return "", fmt.Errorf("%s already has a worktree, %s: owl issue open %s goes there", key, w.Path, key)
 	}
 	branch, err := git(from, "branch", "--show-current")
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, k := range issueKeysIn(branch) {
 		if k != key && cfg.isIssueKey(k) {
-			return fmt.Errorf("%s carries %s, not %s: adopt it for that issue", branch, k, key)
+			return "", fmt.Errorf("%s carries %s, not %s: adopt it for that issue", branch, k, key)
 		}
 	}
 	issue, err := tracker.Issue(key)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// The branch the work ends on. One that carries the key already is
@@ -95,40 +102,39 @@ func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) error {
 	case branch != "" && pushed(repo, cfg.Remote, branch):
 		pushedAs = branch
 	case issue.Branch == "":
-		return fmt.Errorf("%s: Linear names no branch for the issue", key)
+		return "", fmt.Errorf("%s: Linear names no branch for the issue", key)
 	case !matchesIssue(path.Base(issue.Branch), key):
-		return fmt.Errorf("%s: Linear's branch %q does not carry the key; owl finds a feature by it", key, issue.Branch)
+		return "", fmt.Errorf("%s: Linear's branch %q does not carry the key; owl finds a feature by it", key, issue.Branch)
 	default:
 		target = issue.Branch
 		if refExists(repo, "refs/heads/"+target) {
-			return fmt.Errorf("%s exists already, so the work's branch cannot take its name", target)
+			return "", fmt.Errorf("%s exists already, so the work's branch cannot take its name", target)
 		}
 	}
 	to := filepath.Join(repo, cfg.WorktreesDir, worktreeName(target, key))
 	if to == from {
-		label.save(tracker, key, out)
-		return nil
+		return label, nil
 	}
 	if _, err := os.Lstat(to); err == nil {
-		return fmt.Errorf("%s exists already", to)
+		return "", fmt.Errorf("%s exists already", to)
 	}
 	projects, err := claudeProjectsDir()
 	if err != nil {
-		return err
+		return "", err
 	}
 	convFrom := filepath.Join(projects, encodeProjectPath(from))
 	convTo := filepath.Join(projects, encodeProjectPath(to))
 	// A folder at the other end, even one with no conversation in it
 	// yet, is one a rename cannot land on.
 	if _, err := os.Lstat(convTo); err == nil && hasConversation(convFrom) {
-		return fmt.Errorf("both %s and %s have a folder Claude Code keeps conversations in: move one of %s and %s aside first", from, to, convFrom, convTo)
+		return "", fmt.Errorf("both %s and %s have a folder Claude Code keeps conversations in: move one of %s and %s aside first", from, to, convFrom, convTo)
 	}
 	running, err := claudeRunningIn(from)
 	if err != nil {
-		return fmt.Errorf("cannot tell whether Claude runs in %s: %w", from, err)
+		return "", fmt.Errorf("cannot tell whether Claude runs in %s: %w", from, err)
 	}
 	if len(running) > 0 {
-		return fmt.Errorf("a Claude session runs in %s (pid %d): end that session first, so its conversation can move with the worktree", from, running[0])
+		return "", fmt.Errorf("a Claude session runs in %s (pid %d): end that session first, so its conversation can move with the worktree", from, running[0])
 	}
 	// Claude Code locks a worktree it creates, and the lock outlives a
 	// background or subagent session that made it: the session's end is
@@ -138,45 +144,45 @@ func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) error {
 		pid, ok := claudeLockPid(wt.LockReason)
 		switch {
 		case !ok:
-			return fmt.Errorf("%s is locked (%q): git worktree unlock %s, if nothing needs it held", from, wt.LockReason, from)
+			return "", fmt.Errorf("%s is locked (%q): git worktree unlock %s, if nothing needs it held", from, wt.LockReason, from)
 		case processAlive(pid):
-			return fmt.Errorf("the Claude session %d holds %s (%s): end that session first", pid, from, wt.LockReason)
+			return "", fmt.Errorf("the Claude session %d holds %s (%s): end that session first", pid, from, wt.LockReason)
 		}
 		stale = pid
 	}
 
 	if err := excludeFromStatus(repo, cfg.WorktreesDir); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return err
+		return "", err
 	}
 	if stale != 0 {
 		if _, err := git(repo, "worktree", "unlock", from); err != nil {
-			return err
+			return "", err
 		}
 		fmt.Fprintf(out, "released the lock Claude session %d, which has ended, left on it\n", stale)
 	}
 	if _, err := git(repo, "worktree", "move", from, to); err != nil {
-		return err
+		return "", err
 	}
 	fmt.Fprintf(out, "moved %s\n   to %s\n", from, to)
 	switch {
 	case branch == "":
 		if _, err := git(to, "switch", "-q", "-c", target); err != nil {
-			return err
+			return "", err
 		}
 		fmt.Fprintf(out, "started %s at the commit it had checked out\n", target)
 	case target != branch:
 		if _, err := git(repo, "branch", "-m", branch, target); err != nil {
-			return err
+			return "", err
 		}
 		// `worktree add -b x … origin/main` sets main as the upstream,
 		// which the rename carries over. open starts a feature with none,
 		// so a `git push` cannot land it on main by accident.
 		if _, err := git(repo, "rev-parse", "--abbrev-ref", target+"@{upstream}"); err == nil {
 			if _, err := git(repo, "branch", "--unset-upstream", target); err != nil {
-				return err
+				return "", err
 			}
 		}
 		fmt.Fprintf(out, "renamed %s to %s, the branch Linear names for %s\n", branch, target, key)
@@ -185,40 +191,38 @@ func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) error {
 	}
 	if hasConversation(convFrom) {
 		if err := os.Rename(convFrom, convTo); err != nil {
-			return fmt.Errorf("the worktree moved, its conversation did not: %w", err)
+			return "", fmt.Errorf("the worktree moved, its conversation did not: %w", err)
 		}
 		fmt.Fprintf(out, "moved Claude's conversation with it\n")
 	}
-	label.save(tracker, key, out)
-	return nil
+	return label, nil
 }
 
 // adoptRepo is the repository adopt moves the work within, and the
-// label it sets once the work is in. A worktree moves inside its own
+// label for open to hand the agent. A worktree moves inside its own
 // repository, so for an issue routed by label the worktree's repository
 // main has to be one the map names. For a labelled issue that is the
 // one its label names. For an unlabelled issue it is any mapped one,
-// and the issue takes that repository's label: the worktree has
+// and the agent is handed that repository's label: the worktree has
 // already made the choice the picker would ask for.
-func adoptRepo(cfg Config, tracker Tracker, key, main string) (string, pendingLabel, error) {
+func adoptRepo(cfg Config, tracker Tracker, key, main string) (repo, label string, err error) {
 	rl, where, ok := cfg.labelRoute(key)
 	if !ok {
 		repo, err := cfg.repoFor(key)
-		return repo, pendingLabel{}, err
+		return repo, "", err
 	}
 	is, err := tracker.Issue(key)
 	if err != nil {
-		return "", pendingLabel{}, err
+		return "", "", err
 	}
 	if label := is.labelIn(rl.Group); label != "" {
 		repo, err := labelRepo(rl, where, key, label)
-		return repo, pendingLabel{}, err
+		return repo, "", err
 	}
-	label := labelOf(rl, main)
-	if label == "" {
-		return "", pendingLabel{}, fmt.Errorf("%s has no %s label, and %s is not a repository %s.repos maps: label the issue, or map the repository", key, rl.Group, main, where)
+	if label = labelOf(rl, main); label == "" {
+		return "", "", fmt.Errorf("%s has no %s label, and %s is not a repository %s.repos maps: label the issue, or map the repository", key, rl.Group, main, where)
 	}
-	return main, pendingLabel{rl.Group, label}, nil
+	return main, label, nil
 }
 
 // claudeLockRe reads the lock Claude Code puts on a worktree it
