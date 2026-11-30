@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -218,6 +219,97 @@ func TestIssueListEnterOpensTheFeature(t *testing.T) {
 	next, cmd = nm.Update(tea.KeyPressMsg{Code: 'c', Text: "c"})
 	if cmd == nil || next.(model).inflight["ENG-4160"] != "closing ENG-4160…" {
 		t.Errorf("c did not launch close: %v", next.(model).inflight)
+	}
+}
+
+// withRepoLabel is the issue carrying the label in the Repo group.
+func withRepoLabel(is Issue, label string) Issue {
+	is.Labels.Nodes = append(is.Labels.Nodes, IssueLabel{Name: label, Parent: &LabelGroup{Name: "Repo"}})
+	return is
+}
+
+// An issue its workspace routes by label, with no label, asks which
+// repository its work goes to before anything opens: the child that
+// opens it runs detached and cannot ask. The answer reaches the child
+// as --repo, for Enter, s and a prompt key alike. A labelled issue, or
+// one with a worktree to reopen, opens without asking.
+func TestIssueListAsksForARepoLabel(t *testing.T) {
+	m, calls := testIssueModel(t)
+	m.cfg.Linear = LinearWorkspaces{{Teams: []string{"ENG"}, RepoLabels: RepoLabels{Group: "Repo", Repos: map[string]string{"mobile": "/src/mobile", "app": "/src/app"}}}}
+	m.cfg.Bindings.Issue = append(m.cfg.Bindings.Issue, Binding{Key: keyNames{"t"}, Name: "onboard", Prompt: "/onboard {key}"})
+	m.keys = newKeyMap(m.cfg.Keys, m.bindings())
+	m.issues = fixtureIssues()
+	m.ready = true
+	m.cfg.OnOpen = "stay"
+	m.width, m.height = 140, 30
+	m.resizeViewport()
+	m.clampCursor() // ENG-4160
+
+	press := func(m model, msg tea.KeyPressMsg) model {
+		t.Helper()
+		next, cmd := m.Update(msg)
+		runBatch(cmd)
+		return next.(model)
+	}
+	enter := tea.KeyPressMsg{Code: tea.KeyEnter}
+	down := tea.KeyPressMsg{Code: 'j', Text: "j"}
+
+	nm := press(m, enter)
+	if nm.pick == nil || len(nm.inflight) != 0 {
+		t.Fatalf("Enter on an unlabelled issue: pick %+v, inflight %v", nm.pick, nm.inflight)
+	}
+	for _, want := range []string{"ENG-4160 has no Repo label", "▸ app", "mobile", "esc cancels"} {
+		if !strings.Contains(nm.render(), want) {
+			t.Errorf("the picker lacks %q:\n%s", want, nm.render())
+		}
+	}
+	// esc puts it away and opens nothing.
+	if back := press(nm, tea.KeyPressMsg{Code: tea.KeyEscape}); back.pick != nil || len(back.inflight) != 0 {
+		t.Errorf("esc: pick %+v, inflight %v", back.pick, back.inflight)
+	}
+	nm = press(press(nm, down), enter)
+	if nm.pick != nil || nm.inflight["ENG-4160"] != "opening ENG-4160…" {
+		t.Fatalf("picking: pick %+v, inflight %v", nm.pick, nm.inflight)
+	}
+	// While that child runs, s asks nothing it would then throw away.
+	if busy := press(nm, tea.KeyPressMsg{Code: 's', Text: "s"}); busy.pick != nil || busy.notice == nil || busy.notice.Error() != "still opening ENG-4160…" {
+		t.Errorf("s while opening: pick %+v, notice %v", busy.pick, busy.notice)
+	}
+
+	nm.inflight = map[string]string{}
+	nm = press(press(nm, tea.KeyPressMsg{Code: 's', Text: "s"}), enter)
+	nm.inflight = map[string]string{}
+	nm = press(press(nm, tea.KeyPressMsg{Code: 't', Text: "t"}), enter)
+
+	// Labelled, or with a worktree to reopen: no question.
+	nm.inflight = map[string]string{}
+	nm.issues[1] = withRepoLabel(nm.issues[1], "app")
+	nm.refreshList()
+	nm = press(nm, enter)
+	if nm.pick != nil {
+		t.Error("a labelled issue asked for a label")
+	}
+	nm.inflight = map[string]string{}
+	nm.issues[1].Labels.Nodes = nil
+	nm.localState = map[string]LocalState{"eng-4160-per-tenant-override": {Worktree: "/src/app/.worktrees.local/eng-4160-per-tenant-override"}}
+	nm.refreshList()
+	nm = press(nm, enter)
+	if nm.pick != nil {
+		t.Error("an issue with a worktree asked for a label")
+	}
+
+	// Each child runs on a goroutine of its own, so the order they ran
+	// in is not the order of the keys.
+	time.Sleep(100 * time.Millisecond)
+	want := []string{
+		"issue open ENG-4160",
+		"issue open ENG-4160",
+		"issue open ENG-4160 --repo mobile",
+		"issue start ENG-4160 --prompt /onboard ENG-4160 --repo app",
+		"issue start ENG-4160 --repo app",
+	}
+	if got := slices.Sorted(slices.Values(calls())); !reflect.DeepEqual(got, want) {
+		t.Errorf("children\n got %q\nwant %q", got, want)
 	}
 }
 

@@ -453,6 +453,18 @@ func TestIssueOpensWhereItsLabelSays(t *testing.T) {
 	if len(fake.labelled) != 0 {
 		t.Errorf("a labelled issue was labelled again: %q", fake.labelled)
 	}
+	// The list, run in another repository, sees the worktree, and knows
+	// where a closed one would have left its conversation.
+	if got := readWorktrees(f.cfg)[name].Path; got != wt {
+		t.Errorf("the list has the worktree at %q, want %q", got, wt)
+	}
+	is := withRepoLabel(Issue{Key: "ENG-4160"}, "app")
+	if repo, ok := knownRepo(f.cfg, is); !ok || repo != app {
+		t.Errorf("knownRepo(ENG-4160 labelled app) = %q, %v; want %q", repo, ok, app)
+	}
+	if repo, ok := knownRepo(f.cfg, Issue{Key: "ENG-4160"}); ok {
+		t.Errorf("an unlabelled issue is placed in %q", repo)
+	}
 	// The worktree says where the work is, whatever the label says now:
 	// a workspace reopens where it stands.
 	delete(fake.labels, "ENG-4160")

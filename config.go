@@ -333,6 +333,21 @@ func (c Config) labelRoute(key string) (RepoLabels, string, bool) {
 	return c.Linear[i].RepoLabels, c.Linear.path(i) + ".repo_labels", true
 }
 
+// routesTo reports whether an issue's workspace can be in dir, as the
+// config writes directories: the one repos names for its team, or one
+// its label map names.
+func (c Config) routesTo(key, dir string) bool {
+	if key == "" {
+		return false
+	}
+	team, _, _ := strings.Cut(key, "-")
+	if d, ok := c.Repos[strings.ToUpper(team)]; ok {
+		return d == dir
+	}
+	rl, _, ok := c.labelRoute(key)
+	return ok && slices.Contains(slices.Collect(maps.Values(rl.Repos)), dir)
+}
+
 // workspaceOf is the index of the workspace whose teams include the
 // team. A lone workspace that names no team takes every key, as
 // isIssueKey does.

@@ -208,6 +208,9 @@ type model struct {
 	spinner spinner.Model
 
 	showHelp bool // true → full-screen help modal covers the list
+	// pick is the Repo-label picker an unlabelled issue raises before it
+	// opens (pick.go); nil when none is up.
+	pick *labelPick
 
 	width, height int
 

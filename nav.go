@@ -171,10 +171,11 @@ func (m model) started(r visibleRow) bool {
 	}
 	// Nothing local: Claude may still hold the conversation from a
 	// workspace that has been closed since, under the directory that
-	// workspace had — for an issue, in its team's repository.
+	// workspace had — for an issue, in its team's repository, or the one
+	// its label names.
 	if r.issue != nil {
-		repo, err := m.cfg.repoFor(r.issue.Key)
-		return err == nil && hasConversationFor(filepath.Join(repo, m.cfg.WorktreesDir, worktreeName(r.issue.Branch, r.issue.Key)))
+		repo, ok := knownRepo(m.cfg, *r.issue)
+		return ok && hasConversationFor(filepath.Join(repo, m.cfg.WorktreesDir, worktreeName(r.issue.Branch, r.issue.Key)))
 	}
 	if m.repoDir == "" {
 		return false

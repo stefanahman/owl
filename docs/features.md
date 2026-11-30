@@ -107,12 +107,14 @@ linear:
 ```
 
 DEV-106, labelled `owl` in the Repo group, opens in `~/src/owl`. An
-issue with no label in the group opens nowhere until one is picked,
-with `owl issue open DEV-106 --repo owl`. owl then sets that label on
-the issue in Linear, so every machine opens it in the same place
-without asking. That write needs a key with Write. On a read-only key
-owl says the label was not saved and opens the issue anyway. A label
-the map does not name is refused. None of these opens where owl runs.
+issue with no label in the group opens nowhere until one is picked. In
+the list, Enter, `s` or a prompt key on it shows the mapped labels
+first; from a shell it is `owl issue open DEV-106 --repo owl`. owl then
+sets that label on the issue in Linear, so every machine opens it in
+the same place without asking. That write needs a key with Write. On a
+read-only key owl says the label was not saved and opens the issue
+anyway. A label the map does not name is refused. None of these opens
+where owl runs.
 
 A worktree already checked out for the issue in one of the mapped
 repositories wins over the label, so a workspace reopens where it is,

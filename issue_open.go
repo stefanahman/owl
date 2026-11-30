@@ -144,6 +144,24 @@ func labelRepo(rl RepoLabels, where, key, label string) (string, error) {
 	return repo, nil
 }
 
+// knownRepo is the repository an issue's workspace goes in as far as
+// the config and the issue's own labels say, asking Linear nothing:
+// where the list looks for a conversation a closed workspace left. ok
+// is false for an issue its label map cannot place.
+func knownRepo(cfg Config, is Issue) (string, bool) {
+	rl, _, routed := cfg.labelRoute(is.Key)
+	if !routed {
+		repo, err := cfg.repoFor(is.Key)
+		return repo, err == nil
+	}
+	dir, ok := rl.dir(is.labelIn(rl.Group))
+	if !ok {
+		return "", false
+	}
+	repo, err := mainRepo(dir)
+	return repo, err == nil
+}
+
 // mappedRepos are the repositories a label map names, each once, in
 // label order. A label whose directory is not a repository is left out:
 // it is an error for the issue that carries it, not for every other one.

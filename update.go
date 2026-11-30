@@ -284,6 +284,9 @@ func (m model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.showHelp = false
 		return m, nil
 	}
+	if m.pick != nil {
+		return m.pickKey(msg)
+	}
 
 	if m.search.Focused() {
 		// A quit key that isn't text (ctrl+c) still quits; a typed q is
@@ -419,6 +422,14 @@ func (m model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 					verb = "opening "
 				}
 				return m.launch(row.id(), verb+row.label()+"…", m.openStack(row.id(), row.line.tip().Number, arrive), arrive)
+			}
+			if rl, ask := m.needsLabel(row); ask {
+				arrive := key.Matches(msg, m.keys.Enter)
+				verb := "starting "
+				if arrive {
+					verb = "opening "
+				}
+				return m.askLabel(row, rl, arrive, "", verb+row.label()+"…")
 			}
 			if key.Matches(msg, m.keys.Enter) {
 				return m.launch(row.id(), "opening "+row.label()+"…", m.openWorkspace(row.noun(), row.id(), ""), true)
