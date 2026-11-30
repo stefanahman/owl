@@ -278,6 +278,86 @@ type LinearConfig struct {
 	Account string   `yaml:"account"`
 	Team    string   `yaml:"team"`
 	Teams   []string `yaml:"teams"`
+	// RepoLabels routes the workspace's issues by a label rather than by
+	// their team.
+	RepoLabels RepoLabels `yaml:"repo_labels"`
+}
+
+// RepoLabels is a label group whose labels name repositories: an issue
+// carrying `owl` in the Repo group opens in the repository the `owl`
+// entry names. It is for a team whose work spans repositories, which
+// repos cannot route because repos names one. The issue says where it
+// goes, so every machine opens it in the same place.
+//
+// It sits under a workspace and not beside repos because a label group
+// belongs to one workspace: two workspaces can each have a Repo group
+// with an `app` in it, and those are two different labels.
+type RepoLabels struct {
+	Group string            `yaml:"group"`
+	Repos map[string]string `yaml:"repos"`
+}
+
+// dir is the directory the label maps to. Case is ignored, as Linear's
+// own label filter ignores it.
+func (r RepoLabels) dir(label string) (string, bool) {
+	if label == "" {
+		return "", false
+	}
+	for l, d := range r.Repos {
+		if strings.EqualFold(l, label) {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// labels are the mapped labels, sorted: what the picker offers.
+func (r RepoLabels) labels() []string {
+	return slices.Sorted(maps.Keys(r.Repos))
+}
+
+// labelRoute is the label map an issue is routed by, with its place in
+// the config for a message to name. It is the map of the workspace
+// whose team the key names, when that workspace has one and repos does
+// not name the team. repos wins: a team it names keeps the repository
+// it names.
+func (c Config) labelRoute(key string) (RepoLabels, string, bool) {
+	team, _, _ := strings.Cut(key, "-")
+	if _, routed := c.Repos[strings.ToUpper(team)]; routed {
+		return RepoLabels{}, "", false
+	}
+	i, ok := c.Linear.workspaceOf(team)
+	if !ok || c.Linear[i].RepoLabels.Group == "" {
+		return RepoLabels{}, "", false
+	}
+	return c.Linear[i].RepoLabels, c.Linear.path(i) + ".repo_labels", true
+}
+
+// workspaceOf is the index of the workspace whose teams include the
+// team. A lone workspace that names no team takes every key, as
+// isIssueKey does.
+func (w LinearWorkspaces) workspaceOf(team string) (int, bool) {
+	for i, ws := range w {
+		if slices.ContainsFunc(ws.TeamKeys(), func(t string) bool { return strings.EqualFold(t, team) }) {
+			return i, true
+		}
+	}
+	if len(w) == 1 && len(w[0].TeamKeys()) == 0 {
+		return 0, true
+	}
+	return 0, false
+}
+
+// path is the workspace's place in the config, for an error to name:
+// `linear` for a lone one, `linear[<name>]` in a list.
+func (w LinearWorkspaces) path(i int) string {
+	switch {
+	case len(w) == 1:
+		return "linear"
+	case w[i].Name != "":
+		return "linear[" + w[i].Name + "]"
+	}
+	return fmt.Sprintf("linear[%d]", i)
 }
 
 // LinearWorkspaces is every Linear workspace owl reads. Written as one
@@ -881,6 +961,11 @@ func parseConfig(data []byte) (Config, error) {
 		return Config{}, err
 	}
 	cfg.Repos = repos
+	for _, ws := range cfg.Linear {
+		for label, dir := range ws.RepoLabels.Repos {
+			ws.RepoLabels.Repos[label] = expandHome(dir)
+		}
+	}
 	for k, v := range cfg.Hooks.AfterOpen {
 		cfg.Hooks.AfterOpen[k] = expandHome(v)
 	}
@@ -924,6 +1009,9 @@ func (cfg *Config) validate() error {
 		}
 	}
 	if err := cfg.validateRepos(); err != nil {
+		return err
+	}
+	if err := cfg.validateRepoLabels(); err != nil {
 		return err
 	}
 	switch cfg.OnOpen {
@@ -1015,6 +1103,42 @@ func (cfg *Config) validateRepos() error {
 		}
 		if len(teams) > 0 && !slices.ContainsFunc(teams, func(t string) bool { return strings.EqualFold(t, team) }) {
 			return fmt.Errorf("repos.%s: no Linear workspace names that team (teams: %s)", team, strings.Join(teams, ", "))
+		}
+	}
+	return nil
+}
+
+// validateRepoLabels refuses a label map owl could not route by: one
+// with no group to read the label from, a group with nothing mapped
+// (its picker would offer nothing), two labels Linear reads as one, a
+// path that would mean something different in each directory owl runs
+// in, and a map no issue ever reaches. That last is a workspace among
+// several that names no team, which no key is routed to, or one whose
+// every team repos names, since repos wins.
+func (cfg *Config) validateRepoLabels() error {
+	for i, ws := range cfg.Linear {
+		rl, where := ws.RepoLabels, cfg.Linear.path(i)+".repo_labels"
+		switch {
+		case rl.Group == "" && len(rl.Repos) == 0:
+			continue
+		case rl.Group == "":
+			return fmt.Errorf("%s.group: name the label group these labels are in (Repo, say)", where)
+		case len(rl.Repos) == 0:
+			return fmt.Errorf("%s.repos: map at least one label of %s to a repository", where, rl.Group)
+		case len(cfg.Linear) > 1 && len(ws.TeamKeys()) == 0:
+			return fmt.Errorf("%s: %s names no team, so no issue is routed by its labels (teams)", where, cfg.Linear.path(i))
+		case len(ws.TeamKeys()) > 0 && !slices.ContainsFunc(ws.TeamKeys(), func(t string) bool { return cfg.Repos[strings.ToUpper(t)] == "" }):
+			return fmt.Errorf("%s: repos names every team of %s, and repos wins, so no issue is routed by its labels", where, cfg.Linear.path(i))
+		}
+		seen := map[string]string{}
+		for _, label := range rl.labels() {
+			if other, dup := seen[strings.ToLower(label)]; dup {
+				return fmt.Errorf("%s.repos: %s and %s are one label to Linear, which ignores case", where, other, label)
+			}
+			seen[strings.ToLower(label)] = label
+			if dir := rl.Repos[label]; !filepath.IsAbs(dir) {
+				return fmt.Errorf("%s.repos.%s: %q is not an absolute path (~ is expanded)", where, label, dir)
+			}
 		}
 	}
 	return nil
