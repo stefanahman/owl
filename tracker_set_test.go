@@ -21,6 +21,7 @@ type stubTracker struct {
 	team     string
 	claim    Claimed  // what Claim answers
 	claims   []string // the keys it was asked to claim
+	labels   []string // "<key> <group>/<name>", what Label was asked to add
 }
 
 func (s *stubTracker) Issues() ([]Issue, error) {
@@ -91,6 +92,13 @@ func (s *stubTracker) Claim(key string) (Claimed, error) {
 	}
 	s.claims = append(s.claims, key)
 	return s.claim, nil
+}
+func (s *stubTracker) Label(key, group, name string) error {
+	if s.err != nil {
+		return s.err
+	}
+	s.labels = append(s.labels, key+" "+group+"/"+name)
+	return nil
 }
 
 func issueAt(key, iso string) Issue {
@@ -209,10 +217,25 @@ func TestSetRoutesByTeam(t *testing.T) {
 	if _, err := set.Claim("NOR-7"); err != nil || len(a.claims) != 0 || !reflect.DeepEqual(b.claims, []string{"NOR-7"}) {
 		t.Errorf("Claim(NOR-7) reached %q and %q, %v", a.claims, b.claims, err)
 	}
+	// So does a label: the group it sits in is that workspace's.
+	if err := set.Label("LIFE-3", "Repo", "life"); err != nil || len(b.labels) != 0 || !reflect.DeepEqual(a.labels, []string{"LIFE-3 Repo/life"}) {
+		t.Errorf("Label(LIFE-3) reached %q and %q, %v", a.labels, b.labels, err)
+	}
 	// A team no workspace claims is asked of each rather than refused:
 	// the key can be real and `teams` simply incomplete.
 	if _, ok := set.forKey("ZZZ-1"); ok {
 		t.Error("an unclaimed team routed somewhere")
+	}
+	// Its label too: the workspace without the issue refuses, the one
+	// with it takes the label, and when none takes it the refusals come
+	// back.
+	without := &stubTracker{err: errors.New("Entity not found: Issue")}
+	with := &stubTracker{}
+	if err := twoWorkspaces(without, with, nil).Label("ZZZ-1", "Repo", "app"); err != nil || !reflect.DeepEqual(with.labels, []string{"ZZZ-1 Repo/app"}) {
+		t.Errorf("Label(ZZZ-1) reached %q, %v", with.labels, err)
+	}
+	if err := twoWorkspaces(without, without, nil).Label("ZZZ-1", "Repo", "app"); err == nil || !strings.Contains(err.Error(), "Entity not found") {
+		t.Errorf("Label(ZZZ-1) with no workspace holding it: %v", err)
 	}
 }
 
