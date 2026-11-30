@@ -41,20 +41,22 @@ func runIssueAdopt(cfg Config, tracker Tracker, args []string, out io.Writer) er
 // conversations Claude keeps for it. Everything that can refuse is
 // asked before anything moves, so a refusal leaves the work as it was.
 func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) error {
-	repo, err := cfg.repoFor(key)
+	from, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return fmt.Errorf("%s is not inside a git worktree", dir)
+	}
+	main, err := mainRepo(from)
+	if err != nil {
+		return err
+	}
+	repo, label, err := adoptRepo(cfg, tracker, key, main)
 	if err != nil {
 		return err
 	}
 	if real, err := filepath.EvalSymlinks(repo); err == nil {
 		repo = real // git prints resolved paths
 	}
-	from, err := git(dir, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return fmt.Errorf("%s is not inside a git worktree", dir)
-	}
-	switch main, err := mainRepo(from); {
-	case err != nil:
-		return err
+	switch {
 	case main != repo:
 		return fmt.Errorf("%s is a worktree of %s, and %s's work goes to %s", from, main, key, repo)
 	case from == repo:
@@ -104,6 +106,7 @@ func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) error {
 	}
 	to := filepath.Join(repo, cfg.WorktreesDir, worktreeName(target, key))
 	if to == from {
+		label.save(tracker, key, out)
 		return nil
 	}
 	if _, err := os.Lstat(to); err == nil {
@@ -186,7 +189,36 @@ func adopt(cfg Config, tracker Tracker, key, dir string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "moved Claude's conversation with it\n")
 	}
+	label.save(tracker, key, out)
 	return nil
+}
+
+// adoptRepo is the repository adopt moves the work within, and the
+// label it sets once the work is in. A worktree moves inside its own
+// repository, so for an issue routed by label the worktree's repository
+// main has to be one the map names. For a labelled issue that is the
+// one its label names. For an unlabelled issue it is any mapped one,
+// and the issue takes that repository's label: the worktree has
+// already made the choice the picker would ask for.
+func adoptRepo(cfg Config, tracker Tracker, key, main string) (string, pendingLabel, error) {
+	rl, where, ok := cfg.labelRoute(key)
+	if !ok {
+		repo, err := cfg.repoFor(key)
+		return repo, pendingLabel{}, err
+	}
+	is, err := tracker.Issue(key)
+	if err != nil {
+		return "", pendingLabel{}, err
+	}
+	if label := is.labelIn(rl.Group); label != "" {
+		repo, err := labelRepo(rl, where, key, label)
+		return repo, pendingLabel{}, err
+	}
+	label := labelOf(rl, main)
+	if label == "" {
+		return "", pendingLabel{}, fmt.Errorf("%s has no %s label, and %s is not a repository %s.repos maps: label the issue, or map the repository", key, rl.Group, main, where)
+	}
+	return main, pendingLabel{rl.Group, label}, nil
 }
 
 // claudeLockRe reads the lock Claude Code puts on a worktree it

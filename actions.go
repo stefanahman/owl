@@ -14,31 +14,32 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// openWorkspace runs `owl <kind> open <id> [--prompt TEXT]` and reports
-// when it ends. The child gets its own session (Setsid): owl usually
-// runs inside a tmux popup, and with on_open: quit the popup closes
-// the moment the child starts — it must finish on its own, and it
-// does (see runChild for where its failure goes then).
-func (m model) openWorkspace(noun, id, prompt string) tea.Cmd {
+// openWorkspace runs `owl <kind> open <id> [--prompt TEXT] [extra…]`
+// and reports when it ends; extra is `--repo LABEL`, from the picker.
+// The child gets its own session (Setsid): owl usually runs inside a
+// tmux popup, and with on_open: quit the popup closes the moment the
+// child starts — it must finish on its own, and it does (see runChild
+// for where its failure goes then).
+func (m model) openWorkspace(noun, id, prompt string, extra ...string) tea.Cmd {
 	return func() tea.Msg {
 		args := []string{"open", id}
 		if prompt != "" {
 			args = append(args, "--prompt", prompt)
 		}
-		return openedMsg{id, m.runSelf(noun, args...)}
+		return openedMsg{id, m.runSelf(noun, append(args, extra...)...)}
 	}
 }
 
-// startWorkspace runs `owl <kind> start <id> [--prompt TEXT]`: the
-// workspace comes up, or gets the prompt, and the list stays — for
+// startWorkspace runs `owl <kind> start <id> [--prompt TEXT] [extra…]`:
+// the workspace comes up, or gets the prompt, and the list stays — for
 // starting several one after another, and for f.
-func (m model) startWorkspace(noun, id, prompt string) tea.Cmd {
+func (m model) startWorkspace(noun, id, prompt string, extra ...string) tea.Cmd {
 	return func() tea.Msg {
 		args := []string{"start", id}
 		if prompt != "" {
 			args = append(args, "--prompt", prompt)
 		}
-		return openedMsg{id, m.runSelf(noun, args...)}
+		return openedMsg{id, m.runSelf(noun, append(args, extra...)...)}
 	}
 }
 
@@ -234,7 +235,11 @@ func (m model) press(b Binding) (tea.Model, tea.Cmd) {
 	if b.URL != "" {
 		return m, func() tea.Msg { return openURL(m.cfg.OpenCmd, text) }
 	}
-	return m.launch(id, fmt.Sprintf("%s on %s…", b.Name, label), m.startWorkspace(m.pressNoun(), id, text), false)
+	inflight := fmt.Sprintf("%s on %s…", b.Name, label)
+	if rl, ask := m.needsLabel(row); ask {
+		return m.askLabel(row, rl, false, text, inflight)
+	}
+	return m.launch(id, inflight, m.startWorkspace(m.pressNoun(), id, text), false)
 }
 
 // switchClient moves the user's client to the review container, whose

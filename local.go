@@ -11,7 +11,6 @@ package main
 import (
 	"maps"
 	"slices"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -129,9 +128,9 @@ func (m model) fetchLocalIn(scopes ...scope) tea.Msg {
 
 // readWorktrees lists the review worktrees of the repo in cwd, keyed
 // by handle (directory name `pr-<N>[-<slug>]`, or the branch as a
-// fallback — see worktree.handle), and the features of each team that
-// repos sends elsewhere, from that team's repository: the list runs in
-// one repository and shows every team's issues.
+// fallback — see worktree.handle), and the features that repos or a
+// label map sends elsewhere, from the repository each is in: the list
+// runs in one repository and shows every team's issues.
 //
 // Path-based keying is primary because `owl pr open` names its
 // worktrees `<repo>/<worktrees_dir>/pr-<N>-<slug>` and they often end
@@ -152,20 +151,27 @@ func readWorktrees(cfg Config) map[string]worktree {
 	}
 	// A routed team's features are the ones in its own repository: open
 	// goes there, so that is the worktree the row has. So are projects,
-	// which open where repos sends their teams. Each repository is
-	// listed once, however many teams share it.
-	teams := map[string][]string{}
-	for team, dir := range cfg.Repos {
-		teams[dir] = append(teams[dir], team)
+	// which open where repos sends their teams. A team routed by label
+	// has its features in each repository the label map names. Each
+	// repository is listed once, however many teams or labels share it:
+	// eighteen of them list in about a tenth of a second.
+	dirs := map[string]bool{}
+	for _, dir := range cfg.Repos {
+		dirs[dir] = true
 	}
-	for _, dir := range slices.Sorted(maps.Keys(teams)) {
+	for _, ws := range cfg.Linear {
+		for _, dir := range ws.RepoLabels.Repos {
+			dirs[dir] = true
+		}
+	}
+	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
 		list, err := listWorktrees(dir)
 		if err != nil {
 			continue
 		}
 		for _, wt := range list {
 			h := wt.handle()
-			if team, _, _ := strings.Cut(issueKeyOf(h), "-"); slices.Contains(teams[dir], team) || projectSlugOf(h) != "" {
+			if cfg.routesTo(issueKeyOf(h), dir) || (projectSlugOf(h) != "" && slices.Contains(slices.Collect(maps.Values(cfg.Repos)), dir)) {
 				result[h] = wt
 			}
 		}

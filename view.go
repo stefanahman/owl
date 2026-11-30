@@ -447,6 +447,9 @@ func (m model) render() string {
 	if m.showHelp {
 		return m.helpModalView()
 	}
+	if m.pick != nil {
+		return m.pickView()
+	}
 
 	var b strings.Builder
 

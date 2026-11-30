@@ -2,7 +2,7 @@ module github.com/stefanahman/owl
 
 go 1.25.2
 
-toolchain go1.27.3
+toolchain go1.27.4
 
 require (
 	charm.land/bubbles/v2 v2.2.1

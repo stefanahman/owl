@@ -489,6 +489,81 @@ func TestReposRouteTeamsToRepositories(t *testing.T) {
 	}
 }
 
+// repo_labels routes a workspace's issues by a label in a group. It is
+// the workspace's own, a team repos names keeps its repository, and a
+// map owl could not route by is refused when the config is read.
+func TestRepoLabelsRouteByLabel(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := parseConfig([]byte(`
+linear:
+  - name: personal
+    teams: [DEV, LIFE]
+    repo_labels:
+      group: Repo
+      repos:
+        owl: ~/src/owl
+        App: /src/app
+  - name: company
+    teams: [NOR]
+repos:
+  LIFE: /src/life
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rl, where, ok := cfg.labelRoute("DEV-106")
+	if !ok || where != "linear[personal].repo_labels" || rl.Group != "Repo" {
+		t.Fatalf("DEV-106 routes by %+v at %q, %v", rl, where, ok)
+	}
+	if got, ok := rl.dir("owl"); !ok || got != filepath.Join(home, "src/owl") {
+		t.Errorf("owl maps to %q, %v; want ~ expanded", got, ok)
+	}
+	// Linear ignores a label's case, so the map does too.
+	if got, ok := rl.dir("app"); !ok || got != "/src/app" {
+		t.Errorf("app maps to %q, %v", got, ok)
+	}
+	for _, label := range []string{"", "mobile"} {
+		if got, ok := rl.dir(label); ok {
+			t.Errorf("label %q maps to %q", label, got)
+		}
+	}
+	if got := rl.labels(); !slices.Equal(got, []string{"App", "owl"}) {
+		t.Errorf("labels() = %v", got)
+	}
+	// repos wins for a team it names, even in a workspace with a label
+	// map; a workspace without a map routes nothing by label.
+	for _, key := range []string{"LIFE-3", "NOR-7", "ZZZ-1"} {
+		if _, _, ok := cfg.labelRoute(key); ok {
+			t.Errorf("%s routes by label", key)
+		}
+	}
+	// A lone workspace that names no team takes every key.
+	lone, err := parseConfig([]byte("linear:\n  repo_labels: {group: Repo, repos: {app: /src/app}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, where, ok := lone.labelRoute("ENG-1"); !ok || where != "linear.repo_labels" {
+		t.Errorf("a lone workspace's ENG-1: %q, %v", where, ok)
+	}
+
+	for _, c := range []struct{ yaml, want string }{
+		{"linear:\n  repo_labels: {repos: {app: /src/app}}\n", "linear.repo_labels.group: name the label group"},
+		{"linear:\n  repo_labels: {group: Repo}\n", "linear.repo_labels.repos: map at least one label of Repo"},
+		{"linear:\n  repo_labels: {group: Repo, repos: {app: src/app}}\n", `linear.repo_labels.repos.app: "src/app" is not an absolute path`},
+		{"linear:\n  repo_labels: {group: Repo, repos: {app: /a, App: /b}}\n", "App and app are one label to Linear"},
+		// Maps no issue ever reaches.
+		{"linear:\n  - {name: a, repo_labels: {group: Repo, repos: {app: /src/app}}}\n  - {name: b, teams: [NOR]}\n", "linear[a].repo_labels: linear[a] names no team"},
+		{"linear:\n  teams: [DEV]\n  repo_labels: {group: Repo, repos: {app: /src/app}}\nrepos:\n  DEV: /src/dev\n", "linear.repo_labels: repos names every team of linear, and repos wins"},
+	} {
+		if _, err := parseConfig([]byte(c.yaml)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%q: %v, want an error saying %q", c.yaml, err, c.want)
+		}
+	}
+}
+
 // TestPRAsked: without pr.teams, a request to any team you are in is a
 // request to you, as GitHub's review-requested:@me has it. With them,
 // only those teams' requests count beside your own — a maintainer of

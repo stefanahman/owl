@@ -52,6 +52,9 @@ type Tracker interface {
 	// holds is assigned to the user. Someone else's assignment is left
 	// as it is and named in the answer.
 	Claim(key string) (Claimed, error)
+	// Label adds the label of that name inside the group to the issue:
+	// `owl` in the Repo group, which says where the issue's work goes.
+	Label(key, group, name string) error
 }
 
 // Claimed is what a claim changed. From and To are state names, empty
@@ -134,12 +137,42 @@ type Issue struct {
 	Team struct {
 		Key string `json:"key"` // ENG
 	} `json:"team"`
+	// Labels are the issue's labels, each with the group it sits in. A
+	// label group is a label too, and its labels name it as their parent:
+	// `owl` with the parent Repo.
+	Labels struct {
+		Nodes []IssueLabel `json:"nodes"`
+	} `json:"labels"`
 	// Workspace is the Linear workspace this came from, stamped by the
 	// tracker set as it merges. Empty with one workspace configured,
 	// which is what most of them are: there is nothing to tell apart.
 	// Linear never sends it; the tag is for the cache, which must give
 	// a row back with its workspace.
 	Workspace string `json:"workspace,omitempty"`
+}
+
+// IssueLabel is one label on an issue; Parent is its group, nil for a
+// label in none.
+type IssueLabel struct {
+	Name   string      `json:"name"`
+	Parent *LabelGroup `json:"parent"`
+}
+
+// LabelGroup is the group a label sits in, which Linear models as the
+// label's parent label.
+type LabelGroup struct {
+	Name string `json:"name"`
+}
+
+// labelIn is the issue's label inside the group, "" when it has none
+// there. Linear lets a group be single-select, so the first is the one.
+func (is Issue) labelIn(group string) string {
+	for _, l := range is.Labels.Nodes {
+		if l.Parent != nil && strings.EqualFold(l.Parent.Name, group) {
+			return l.Name
+		}
+	}
+	return ""
 }
 
 // Milestone is a step inside a project. In a Linear workspace this is
@@ -221,8 +254,10 @@ func (p Project) Initiative() string {
 // nodes would report 50 for a project of 915.
 const projectFields = `id name slugId url progress scope priority targetDate updatedAt completedAt status { name type } lead { name } teams { nodes { key } } initiatives(first: 1) { nodes { name } } projectMilestones(first: 50) { nodes { id name progress } }`
 
-// issueFields is what every issue query selects.
-const issueFields = `id identifier title branchName priority priorityLabel url updatedAt completedAt canceledAt state { name type } project { id name } projectMilestone { id name sortOrder } assignee { name isMe } team { key }`
+// issueFields is what every issue query selects. The labels are a
+// connection inside a connection, and still cheap: the open list of 54
+// issues came to a complexity of 1241 on the live API.
+const issueFields = `id identifier title branchName priority priorityLabel url updatedAt completedAt canceledAt state { name type } project { id name } projectMilestone { id name sortOrder } assignee { name isMe } team { key } labels { nodes { name parent { name } } }`
 
 // Linear talks to one workspace with one user's key.
 type Linear struct {
@@ -668,6 +703,51 @@ func (l Linear) Claim(key string) (Claimed, error) {
 		return Claimed{}, errors.New("linear: issueUpdate did not succeed")
 	}
 	return c, nil
+}
+
+// labelQuery finds the issue and the label in one request. By name and
+// parent, both ignoring case, because that is how the config names
+// them, and Linear's ids are nothing anyone writes down. Only the
+// workspace's labels and the issue's own team's: another team may have
+// a Repo group with an `owl` of its own, and its label is not one this
+// issue can carry. Verified on the live API, the `or:` included: a
+// name it does not have comes back empty, not as the whole group.
+const labelQuery = `query($id: String!, $group: String!, $name: String!, $team: String!) { issue(id: $id) { id } issueLabels(filter: { name: { eqIgnoreCase: $name }, parent: { name: { eqIgnoreCase: $group } }, or: [ { team: { null: true } }, { team: { key: { eq: $team } } } ] }) { nodes { id } } }`
+
+// Label is one read and one write. A label the group does not have is
+// an error, not a label made on the spot: a typo would otherwise become
+// a label every issue's picker offers from then on.
+func (l Linear) Label(key, group, name string) error {
+	var r struct {
+		Issue struct {
+			ID string `json:"id"`
+		} `json:"issue"`
+		IssueLabels struct {
+			Nodes []struct {
+				ID string `json:"id"`
+			} `json:"nodes"`
+		} `json:"issueLabels"`
+	}
+	team, _, _ := strings.Cut(key, "-")
+	if err := l.query(labelQuery, map[string]any{"id": key, "group": group, "name": name, "team": strings.ToUpper(team)}, &r); err != nil {
+		return err
+	}
+	if len(r.IssueLabels.Nodes) == 0 {
+		return fmt.Errorf("linear: no label %s in the %s group, among the workspace's labels and %s's", name, group, strings.ToUpper(team))
+	}
+	var u struct {
+		IssueAddLabel struct {
+			Success bool `json:"success"`
+		} `json:"issueAddLabel"`
+	}
+	m := `mutation($id: String!, $labelId: String!) { issueAddLabel(id: $id, labelId: $labelId) { success } }`
+	if err := l.query(m, map[string]any{"id": r.Issue.ID, "labelId": r.IssueLabels.Nodes[0].ID}, &u); err != nil {
+		return err
+	}
+	if !u.IssueAddLabel.Success {
+		return errors.New("linear: issueAddLabel did not succeed")
+	}
+	return nil
 }
 
 // newTracker is the tracker for this configuration: one workspace's
