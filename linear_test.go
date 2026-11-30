@@ -34,16 +34,9 @@ type fakeLinear struct {
 	claimed map[string]bool
 
 	// labels is each issue's label in the Repo group, by key, as an issue
-	// query answers it; labelled are the issueAddLabel calls, "<id>
-	// <labelId>", and a label added stays on the issue. readOnly answers
-	// a write as Linear answers a key without Write.
-	labels   map[string]string
-	labelled []string
-	readOnly bool
+	// query answers it.
+	labels map[string]string
 }
-
-// repoLabels are the labels the fake workspace's Repo group holds.
-var repoLabels = []string{"app", "mobile", "tools"}
 
 func (f *fakeLinear) handler(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != f.key {
@@ -252,45 +245,6 @@ func (f *fakeLinear) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		f.claimed[id] = true
 		data = map[string]any{"issueUpdate": map[string]any{"success": true}}
-	case strings.Contains(req.Query, "issueLabels(filter:"):
-		// The label by name inside its group, both ignoring case, as the
-		// live API takes eqIgnoreCase.
-		if !strings.Contains(req.Query, "eqIgnoreCase: $name") || !strings.Contains(req.Query, "parent: { name: { eqIgnoreCase: $group } }") {
-			f.t.Errorf("label query does not match by name inside the group: %s", req.Query)
-		}
-		// The workspace's labels and the issue's own team's, never
-		// another team's.
-		if !strings.Contains(req.Query, "or: [ { team: { null: true } }, { team: { key: { eq: $team } } } ]") {
-			f.t.Errorf("label query is not limited to the workspace and the issue's team: %s", req.Query)
-		}
-		key, _ := req.Variables["id"].(string)
-		group, _ := req.Variables["group"].(string)
-		name, _ := req.Variables["name"].(string)
-		team, _ := req.Variables["team"].(string)
-		nodes := []any{}
-		for _, l := range repoLabels {
-			if strings.EqualFold(group, "Repo") && strings.EqualFold(l, name) {
-				nodes = append(nodes, map[string]string{"id": "label-" + l})
-			}
-		}
-		// web is the WEB team's own label in a Repo group of its own.
-		if strings.EqualFold(group, "Repo") && strings.EqualFold(name, "web") && team == "WEB" {
-			nodes = append(nodes, map[string]string{"id": "label-web"})
-		}
-		data = map[string]any{"issue": map[string]string{"id": "uuid-" + key}, "issueLabels": map[string]any{"nodes": nodes}}
-	case strings.Contains(req.Query, "issueAddLabel"):
-		if f.readOnly {
-			_, _ = io.WriteString(w, `{"errors":[{"message":"Invalid scope: `+"`write`"+` required","extensions":{"code":"FORBIDDEN"}}]}`)
-			return
-		}
-		id, _ := req.Variables["id"].(string)
-		label, _ := req.Variables["labelId"].(string)
-		f.labelled = append(f.labelled, id+" "+label)
-		if f.labels == nil {
-			f.labels = map[string]string{}
-		}
-		f.labels[strings.TrimPrefix(id, "uuid-")] = strings.TrimPrefix(label, "label-")
-		data = map[string]any{"issueAddLabel": map[string]any{"success": true}}
 	case strings.Contains(req.Query, "issue(id: $id)"):
 		switch key, _ := req.Variables["id"].(string); key {
 		case "ENG-4159":
@@ -422,10 +376,10 @@ func TestLinearIssuesIssueAndCreate(t *testing.T) {
 	}
 }
 
-// TestLinearLabel: an issue comes back with its labels and the group
-// each sits in, and a label is added by its name inside a group. A
-// label the group does not have is refused, never made.
-func TestLinearLabel(t *testing.T) {
+// TestLinearReadsLabels: an issue comes back with its labels and the
+// group each sits in, which is all owl asks of a label: it routes by
+// one and writes none.
+func TestLinearReadsLabels(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	f, srv := newFakeLinear(t, "lin_key")
 	f.labels = map[string]string{"ENG-4159": "app"}
@@ -445,27 +399,6 @@ func TestLinearLabel(t *testing.T) {
 	}
 	if is, _ := l.Issue("ENG-4160"); is.labelIn("Repo") != "" {
 		t.Errorf("ENG-4160 has a Repo label: %+v", is.Labels.Nodes)
-	}
-
-	if err := l.Label("ENG-4160", "repo", "Mobile"); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"uuid-ENG-4160 label-mobile"}; !slices.Equal(f.labelled, want) {
-		t.Errorf("issueAddLabel calls %q, want %q", f.labelled, want)
-	}
-	if err := l.Label("ENG-4160", "Repo", "mobil"); err == nil || !strings.Contains(err.Error(), "no label mobil in the Repo group") {
-		t.Errorf("a label the group does not have: %v", err)
-	}
-	// Another team's label of the same name is not one ENG-4160 can carry.
-	if err := l.Label("ENG-4160", "Repo", "web"); err == nil || !strings.Contains(err.Error(), "no label web in the Repo group, among the workspace's labels and ENG's") {
-		t.Errorf("another team's label: %v", err)
-	}
-	if len(f.labelled) != 1 {
-		t.Errorf("a missing label was written: %q", f.labelled)
-	}
-	f.readOnly = true
-	if err := l.Label("ENG-4160", "Repo", "app"); err == nil || !strings.Contains(err.Error(), "read-only") {
-		t.Errorf("a read-only key: %v, want the remedy", err)
 	}
 }
 
