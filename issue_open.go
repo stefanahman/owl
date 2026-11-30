@@ -9,6 +9,7 @@ import (
 	"io"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -21,7 +22,7 @@ func runIssueOpen(cfg Config, tracker Tracker, args []string, out io.Writer, arr
 	if err != nil {
 		return err
 	}
-	repo, err := cfg.repoFor(key)
+	repo, label, err := issueRepo(cfg, tracker, key, o.repo, out)
 	if err != nil {
 		return err
 	}
@@ -51,10 +52,119 @@ func runIssueOpen(cfg Config, tracker Tracker, args []string, out io.Writer, arr
 	if err := ws.open(cfg, newWindows(cfg, features), repo, o.prompt, arrive, out); err != nil {
 		return err
 	}
+	label.save(tracker, key, out)
 	if cfg.Issue.Claim {
 		claim(tracker, key, out)
 	}
 	return nil
+}
+
+// pendingLabel is a label chosen for an issue and not yet written. It
+// is written once the work is where the label says, so an open or an
+// adopt that refuses on the way leaves the issue as it was. The zero
+// value is nothing to write.
+type pendingLabel struct{ group, name string }
+
+// save writes the label and says so. Like a claim it never fails what
+// it follows: the choice was made, and a key that cannot write is a
+// line to read.
+func (p pendingLabel) save(tracker Tracker, key string, out io.Writer) {
+	if p.name == "" {
+		return
+	}
+	if err := tracker.Label(key, p.group, p.name); err != nil {
+		fmt.Fprintf(out, "%s: not labelled %s in Linear, so another machine will ask again: %v\n", key, p.name, err)
+		return
+	}
+	fmt.Fprintf(out, "%s: labelled %s in Linear\n", key, p.name)
+}
+
+// issueRepo is the repository an issue's work happens in. A team repos
+// names goes to that repository. A team whose workspace has no
+// repo_labels goes to the repository owl runs in, as it always has. An
+// issue routed by label goes to the first of these that answers:
+//
+//  1. The mapped repository where a worktree is already checked out
+//     for it. A workspace reopens where it is, without asking Linear.
+//  2. The repository its label maps to.
+//  3. The repository pick maps to, when it has no label. That label is
+//     returned to be set on the issue once the workspace is up, so
+//     every machine opens it in the same place without asking.
+//
+// None of them is the repository owl runs in. The list runs in one
+// repository, and an issue routed by label has its work in another.
+func issueRepo(cfg Config, tracker Tracker, key, pick string, out io.Writer) (string, pendingLabel, error) {
+	rl, where, ok := cfg.labelRoute(key)
+	if !ok {
+		if pick != "" {
+			return "", pendingLabel{}, usageError(fmt.Sprintf("issue open: --repo picks a label, and %s is not routed by one (linear.repo_labels)", key))
+		}
+		repo, err := cfg.repoFor(key)
+		return repo, pendingLabel{}, err
+	}
+	for _, repo := range mappedRepos(rl) {
+		if _, _, ok := findIssueWorktree(repo, cfg.WorktreesDir, key); ok {
+			return repo, pendingLabel{}, nil
+		}
+	}
+	is, err := tracker.Issue(key)
+	if err != nil {
+		return "", pendingLabel{}, err
+	}
+	if label := is.labelIn(rl.Group); label != "" {
+		repo, err := labelRepo(rl, where, key, label)
+		if err == nil && pick != "" && !strings.EqualFold(label, pick) {
+			// The list read the issue before someone labelled it: the
+			// label is the issue's own say, and the newer one.
+			fmt.Fprintf(out, "%s carries %s in %s: opening it there, not in %s\n", key, label, rl.Group, pick)
+		}
+		return repo, pendingLabel{}, err
+	}
+	if pick == "" {
+		return "", pendingLabel{}, fmt.Errorf("%s has no %s label: pick one with --repo (%s), or from the issue list", key, rl.Group, strings.Join(rl.labels(), ", "))
+	}
+	if _, ok := rl.dir(pick); !ok {
+		return "", pendingLabel{}, usageError(fmt.Sprintf("issue open: --repo %s is not a label %s.repos maps (%s)", pick, where, strings.Join(rl.labels(), ", ")))
+	}
+	repo, err := labelRepo(rl, where, key, pick)
+	return repo, pendingLabel{rl.Group, pick}, err
+}
+
+// labelRepo is the repository the label maps to, or why there is none:
+// a label the map does not name, or a directory that is no repository.
+func labelRepo(rl RepoLabels, where, key, label string) (string, error) {
+	dir, ok := rl.dir(label)
+	if !ok {
+		return "", fmt.Errorf("%s carries %s in %s, a label %s.repos does not map: add it, with the repository it names", key, label, rl.Group, where)
+	}
+	repo, err := mainRepo(dir)
+	if err != nil {
+		return "", fmt.Errorf("%s.repos.%s: %s is not a git repository", where, label, dir)
+	}
+	return repo, nil
+}
+
+// mappedRepos are the repositories a label map names, each once, in
+// label order. A label whose directory is not a repository is left out:
+// it is an error for the issue that carries it, not for every other one.
+func mappedRepos(rl RepoLabels) []string {
+	var repos []string
+	for _, label := range rl.labels() {
+		if repo, err := mainRepo(rl.Repos[label]); err == nil && !slices.Contains(repos, repo) {
+			repos = append(repos, repo)
+		}
+	}
+	return repos
+}
+
+// labelOf is the label that maps to the repository, "" when none does.
+func labelOf(rl RepoLabels, repo string) string {
+	for _, label := range rl.labels() {
+		if r, err := mainRepo(rl.Repos[label]); err == nil && r == repo {
+			return label
+		}
+	}
+	return ""
 }
 
 // sessionName is the title a feature's conversation carries: the key and
@@ -281,7 +391,7 @@ func runIssueClose(cfg Config, args []string, out io.Writer) error {
 		return err
 	}
 	isIt := func(name string) bool { return matchesIssue(name, key) }
-	repo, err := cfg.repoFor(key)
+	repo, err := closeRepo(cfg, key)
 	if err != nil {
 		return fmt.Errorf("close: %w", err)
 	}
@@ -296,6 +406,34 @@ func runIssueClose(cfg Config, args []string, out io.Writer) error {
 		}
 	}
 	return closeWorkspaceIn(cfg, mx, repo, key, isIt, force, out)
+}
+
+// closeRepo is the repository close looks in, which is where open put
+// the work. For an issue routed by label, that is the mapped repository
+// holding a worktree for it, or a local branch close would delete: one
+// named for the issue, as close names them, not any branch that
+// mentions the key. Failing that, it is the
+// repository owl runs in, which is where a workspace opened before its
+// workspace had repo_labels still sits. It asks nothing of Linear: the
+// label names one of the mapped repositories, and those have already
+// been searched.
+func closeRepo(cfg Config, key string) (string, error) {
+	rl, _, ok := cfg.labelRoute(key)
+	if !ok {
+		return cfg.repoFor(key)
+	}
+	repos := mappedRepos(rl)
+	for _, repo := range repos {
+		if _, _, ok := findIssueWorktree(repo, cfg.WorktreesDir, key); ok {
+			return repo, nil
+		}
+	}
+	for _, repo := range repos {
+		if len(localBranches(repo, func(br string) bool { return matchesIssue(br, key) })) > 0 {
+			return repo, nil
+		}
+	}
+	return cfg.repoFor(key)
 }
 
 // unpushed describes the commits of a branch that its upstream does

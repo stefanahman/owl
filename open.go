@@ -214,13 +214,15 @@ type openArgs struct {
 	id     string // the PR number, issue key or project, as typed
 	prompt string // --prompt
 	base   string // --base: the issue side's branch point
+	repo   string // --repo: the issue side's, the label an unlabelled issue takes
 	stack  bool   // --stack: the pull request side's, the line through it
 }
 
-// parseOpenArgs accepts `<id> [--prompt TEXT] [--base BRANCH]
-// [--stack]` in any order; noun and what name the id in the usage
-// errors (pr, "PR number"). --base is the issue side's: a PR's branch
-// point is whatever the PR says. --stack is the PR side's alone.
+// parseOpenArgs accepts `<id> [--prompt TEXT] [--base BRANCH] [--repo
+// LABEL] [--stack]` in any order; noun and what name the id in the
+// usage errors (pr, "PR number"). --base is the issue side's: a PR's
+// branch point is whatever the PR says. So is --repo, since a PR's
+// repository is the one it is in. --stack is the PR side's alone.
 func parseOpenArgs(noun, what string, args []string) (openArgs, error) {
 	var o openArgs
 	for i := 0; i < len(args); i++ {
@@ -241,6 +243,14 @@ func parseOpenArgs(noun, what string, args []string) (openArgs, error) {
 			i++
 		case strings.HasPrefix(a, "--base="):
 			o.base = strings.TrimPrefix(a, "--base=")
+		case a == "--repo" && noun == "issue":
+			if i+1 == len(args) {
+				return openArgs{}, usageError(noun + " open: --repo needs a label")
+			}
+			o.repo = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--repo=") && noun == "issue":
+			o.repo = strings.TrimPrefix(a, "--repo=")
 		case a == "--stack" && noun == "pr":
 			o.stack = true
 		case strings.HasPrefix(a, "-"):

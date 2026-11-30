@@ -416,6 +416,222 @@ func TestIssueOpenNamesTheRepoThatIsNotOne(t *testing.T) {
 	}
 }
 
+// labelFixture is issueFixture with ENG routed by its Repo label: app
+// maps to a clone of its own, and mobile to a directory that is not a
+// repository. The list runs in the fixture's repository, which no label
+// maps.
+func labelFixture(t *testing.T) (f *fixture, fake *fakeLinear, app string) {
+	t.Helper()
+	f, fake = issueFixture(t)
+	app = filepath.Join(f.root, "app-repo")
+	f.git(f.root, "clone", "-q", f.origin, app)
+	f.cfg.Linear[0].RepoLabels = RepoLabels{Group: "Repo", Repos: map[string]string{
+		"app":    app,
+		"mobile": filepath.Join(f.root, "no-mobile-repo"),
+	}}
+	t.Chdir(f.repo)
+	return f, fake, app
+}
+
+// A team whose work spans repositories opens each issue where its Repo
+// label says: never where the list runs, which is where an issue of
+// such a team used to land. close finds it there, and so does a second
+// open, even once the label has gone.
+func TestIssueOpensWhereItsLabelSays(t *testing.T) {
+	f, fake, app := labelFixture(t)
+	fake.labels = map[string]string{"ENG-4160": "app"}
+
+	f.openIssue("ENG-4160")
+	name := "eng-4160-per-tenant-override"
+	wt := filepath.Join(app, ".worktrees.local", name)
+	if !f.exists(wt) {
+		t.Fatalf("no worktree in the label's repository at %s", wt)
+	}
+	if f.exists(filepath.Join(f.repo, ".worktrees.local", name)) {
+		t.Error("the issue was opened in the repository the list runs in")
+	}
+	if len(fake.labelled) != 0 {
+		t.Errorf("a labelled issue was labelled again: %q", fake.labelled)
+	}
+	// The worktree says where the work is, whatever the label says now:
+	// a workspace reopens where it stands.
+	delete(fake.labels, "ENG-4160")
+	f.openIssue("ENG-4160")
+	var out strings.Builder
+	if err := runIssue(f.cfg, []string{"close", "ENG-4160"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(wt) {
+		t.Errorf("close left the worktree in the label's repository:\n%s", out.String())
+	}
+}
+
+// An issue with no Repo label asks for one rather than opening where
+// the list runs. --repo is the answer: owl checks it, opens the issue in
+// that repository, and sets the label in Linear so that no machine asks
+// again.
+func TestIssueOpenAsksForALabel(t *testing.T) {
+	f, fake, app := labelFixture(t)
+	name := "eng-4160-per-tenant-override"
+
+	err := runIssue(f.cfg, []string{"open", "ENG-4160"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "ENG-4160 has no Repo label: pick one with --repo (app, mobile)") {
+		t.Fatalf("open without a label: %v, want the labels to pick from", err)
+	}
+	for _, c := range []struct{ label, want string }{
+		{"nope", "--repo nope is not a label linear.repo_labels.repos maps (app, mobile)"},
+		{"mobile", "linear.repo_labels.repos.mobile: " + filepath.Join(f.root, "no-mobile-repo") + " is not a git repository"},
+	} {
+		if err := runIssue(f.cfg, []string{"open", "ENG-4160", "--repo", c.label}, io.Discard); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("--repo %s: %v, want %q", c.label, err, c.want)
+		}
+	}
+	if f.exists(filepath.Join(f.repo, ".worktrees.local", name)) || f.exists(filepath.Join(app, ".worktrees.local", name)) {
+		t.Fatal("an issue with no label was opened before one was picked")
+	}
+	if len(fake.labelled) != 0 {
+		t.Fatalf("a label was set before it was known to open: %q", fake.labelled)
+	}
+
+	out := f.openIssue("ENG-4160", "--repo", "app")
+	if !f.exists(filepath.Join(app, ".worktrees.local", name)) {
+		t.Fatalf("--repo app did not open in app's repository:\n%s", out)
+	}
+	if want := []string{"uuid-ENG-4160 label-app"}; !slices.Equal(fake.labelled, want) {
+		t.Errorf("issueAddLabel calls %q, want %q", fake.labelled, want)
+	}
+	if !strings.Contains(out, "ENG-4160: labelled app in Linear") {
+		t.Errorf("open does not say it set the label:\n%s", out)
+	}
+
+	// --repo means nothing to a team no label routes.
+	f.cfg.Linear[0].RepoLabels = RepoLabels{}
+	if err := runIssue(f.cfg, []string{"open", "ENG-4159", "--repo", "app"}, io.Discard); err == nil || !strings.Contains(err.Error(), "ENG-4159 is not routed by one") {
+		t.Errorf("--repo without repo_labels: %v", err)
+	}
+}
+
+// A label the config does not map is refused: opening it where the list
+// runs is exactly what the label is there to prevent.
+func TestIssueOpenRefusesALabelItDoesNotMap(t *testing.T) {
+	f, fake, app := labelFixture(t)
+	fake.labels = map[string]string{"ENG-4160": "tools"}
+	err := runIssue(f.cfg, []string{"open", "ENG-4160"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "ENG-4160 carries tools in Repo, a label linear.repo_labels.repos does not map") {
+		t.Fatalf("open with an unmapped label: %v", err)
+	}
+	name := "eng-4160-per-tenant-override"
+	if f.exists(filepath.Join(f.repo, ".worktrees.local", name)) || f.exists(filepath.Join(app, ".worktrees.local", name)) {
+		t.Error("an issue with an unmapped label was opened")
+	}
+}
+
+// A key that cannot write cannot set the label, and the issue opens all
+// the same: the choice was made, and what could not be saved is said.
+func TestIssueOpenWithAReadOnlyKeyStillOpens(t *testing.T) {
+	f, fake, app := labelFixture(t)
+	fake.readOnly = true
+	out := f.openIssue("ENG-4160", "--repo", "app")
+	if !f.exists(filepath.Join(app, ".worktrees.local", "eng-4160-per-tenant-override")) {
+		t.Fatalf("not opened:\n%s", out)
+	}
+	for _, want := range []string{"ENG-4160: not labelled app in Linear, so another machine will ask again", "read-only"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// The label is written once the workspace is up: an open refused on
+// the way leaves the issue as it was.
+func TestIssueOpenRefusedSetsNoLabel(t *testing.T) {
+	f, fake, _ := labelFixture(t)
+	err := runIssue(f.cfg, []string{"open", "ENG-4160", "--repo", "app", "--base", "no-such-branch"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "--base no-such-branch") {
+		t.Fatalf("open on a missing base: %v", err)
+	}
+	if len(fake.labelled) != 0 {
+		t.Errorf("a refused open labelled the issue: %q", fake.labelled)
+	}
+}
+
+// adopt labels an unlabelled issue with the label of the repository its
+// worktree is already in: the work has made the picker's choice. So
+// does a worktree whose branch carries the key already, which open
+// would reopen where it is. The label is written once the work has
+// moved, and an adopt that refuses writes none.
+func TestIssueAdoptLabelsByTheWorktreesRepo(t *testing.T) {
+	for _, branch := range []string{"cursor-flip", "fix/eng-4160-cursor"} {
+		t.Run(branch, func(t *testing.T) {
+			f, fake, app := labelFixture(t)
+			from := filepath.Join(f.root, "app-cursor")
+			f.git(app, "worktree", "add", "-q", "-b", branch, from, "origin/main")
+			t.Chdir(from)
+			out, err := f.adopt("ENG-4160")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out, "moved "+from) {
+				t.Fatalf("not adopted:\n%s", out)
+			}
+			if want := []string{"uuid-ENG-4160 label-app"}; !slices.Equal(fake.labelled, want) {
+				t.Errorf("issueAddLabel calls %q, want %q", fake.labelled, want)
+			}
+		})
+	}
+}
+
+func TestIssueAdoptRefusedSetsNoLabel(t *testing.T) {
+	f, fake, app := labelFixture(t)
+	// A branch that carries another issue's key.
+	other := filepath.Join(f.root, "app-other")
+	f.git(app, "worktree", "add", "-q", "-b", "eng-4159-other", other, "origin/main")
+	if _, err := f.adopt("ENG-4160", other); err == nil || !strings.Contains(err.Error(), "carries ENG-4159, not ENG-4160") {
+		t.Errorf("adopt of another issue's branch: %v", err)
+	}
+	// A worktree in a repository no label maps: named as that, and not
+	// as a flag adopt does not take.
+	unmapped := filepath.Join(f.root, "repo-other")
+	f.git(f.repo, "worktree", "add", "-q", "-b", "cursor-flip", unmapped, "origin/main")
+	if _, err := f.adopt("ENG-4160", unmapped); err == nil || !strings.Contains(err.Error(), "is not a repository linear.repo_labels.repos maps") {
+		t.Errorf("adopt from an unmapped repository: %v", err)
+	}
+	if len(fake.labelled) != 0 {
+		t.Errorf("a refused adopt labelled the issue: %q", fake.labelled)
+	}
+}
+
+// close goes where the work is: a mapped repository holding a branch
+// close would delete, else the repository owl runs in, where an issue
+// opened before repo_labels has its worktree. A branch that only
+// mentions the key is not one close deletes, so it does not send close
+// to its repository.
+func TestIssueCloseFindsTheWork(t *testing.T) {
+	f, _, app := labelFixture(t)
+	name := "eng-4160-per-tenant-override"
+	f.git(app, "branch", name, "origin/main")
+	if err := runIssue(f.cfg, []string{"close", "ENG-4160"}, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if refExists(app, "refs/heads/"+name) {
+		t.Error("close left the issue's branch in the mapped repository")
+	}
+
+	// close leaves for the repository it closed in; owl runs from the
+	// list's again.
+	t.Chdir(f.repo)
+	old := filepath.Join(f.repo, ".worktrees.local", name)
+	f.git(f.repo, "worktree", "add", "-q", "-b", name, old, "origin/main")
+	f.git(app, "branch", "fix/eng-4160-old", "origin/main")
+	var out strings.Builder
+	if err := runIssue(f.cfg, []string{"close", "ENG-4160"}, &out); err != nil {
+		t.Fatalf("close: %v\n%s", err, out.String())
+	}
+	if f.exists(old) {
+		t.Errorf("close left the worktree where owl runs:\n%s", out.String())
+	}
+}
+
 // issue.cmd is what a feature's workspace starts, in place of agent.cmd:
 // agent.cmd with --remote-control, say, so the features are reachable
 // from claude.ai and the Claude app while the reviews are not.

@@ -88,8 +88,42 @@ repos:
 
 sends ENG-4160 and OPS-12 to their own repositories from whichever list
 they were opened in; `start` and `close` follow, and the list shows
-their worktrees from there. A team `repos` leaves out, such as one whose
-work spans several repositories, keeps opening where owl runs.
+their worktrees from there.
+
+A team whose work spans several repositories cannot have a `repos`
+entry, because `repos` names one. For such a team, each issue says
+where it goes, with a label. `repo_labels` on the team's Linear
+workspace names a label group and maps its labels to repositories:
+
+```yaml
+linear:
+  - name: personal
+    teams: [DEV]
+    repo_labels:
+      group: Repo
+      repos:
+        owl: ~/src/owl
+        app: ~/src/app
+```
+
+DEV-106, labelled `owl` in the Repo group, opens in `~/src/owl`. An
+issue with no label in the group opens nowhere until one is picked,
+with `owl issue open DEV-106 --repo owl`. owl then sets that label on
+the issue in Linear, so every machine opens it in the same place
+without asking. That write needs a key with Write. On a read-only key
+owl says the label was not saved and opens the issue anyway. A label
+the map does not name is refused. None of these opens where owl runs.
+
+A worktree already checked out for the issue in one of the mapped
+repositories wins over the label, so a workspace reopens where it is,
+without a call to Linear. `close` looks in the mapped repositories for
+the worktree or a branch carrying the key, and then where owl runs,
+which is where an issue opened before `repo_labels` existed still sits.
+`adopt` gives an unlabelled issue the label of the repository its
+worktree is in. A team `repos` names keeps that repository, label or
+not. The group allows one label per issue and owl gives an issue one
+worktree, so work that spans two repositories is one issue per
+repository.
 
 A feature workspace is a worktree for the issue, and its conversation is
 named for it: `--name "ENG-4160 Per-tenant override"`, the key and the
