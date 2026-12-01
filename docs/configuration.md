@@ -39,7 +39,7 @@ agent:
 
 issue:
   session: features              # tmux: one window per feature lives here; herdr and cmux need no container
-  prompt: "/owl:feature {key}"   # first prompt of a fresh feature; {key} is the issue's key
+  prompt: "/owl:feature {key} {repo_label}"   # first prompt of a fresh feature; {key} is the issue's key, {repo_label} the label picked for it (repo_labels), empty otherwise
   claim: true                    # opening an issue makes it yours in Linear: started, and assigned to you when nobody holds it
   cmd: ""                        # the agent command a feature starts with, in place of agent.cmd; "" is agent.cmd
 
@@ -80,12 +80,12 @@ keys:                            # rebind any action: a key name or a list
 #   teams: [acme/web, acme/api]  # the teams whose review requests you follow, as org/team; written with none, no team's; unset, every team you are in
 
 linear:                          # the issue tracker behind `owl issue`
-  token: ""                      # op://<vault>/<item>/<field>, file://<path>, $VAR, or the key; Read for the lists, Write for issue.claim, `owl hoot` and the label repo_labels sets
+  token: ""                      # op://<vault>/<item>/<field>, file://<path>, $VAR, or the key; Read for the lists, Write for issue.claim and `owl hoot`
   account: ""                    # the 1Password account the item is in, when several are signed in
   team: ""                       # the team's key (ENG in ENG-123): where `owl hoot` files issues, and — unless teams says otherwise — which keys in a branch name count as issues
   # teams: [DEV, LIFE]           # every team you file work under; defaults to the single team above
   # repo_labels:                 # for teams whose work spans repositories; a team repos names keeps that repository
-  #   group: Repo                # the label group whose label says where an issue opens; without one, owl asks and sets it (Write)
+  #   group: Repo                # the label group whose label says where an issue opens; without one, owl asks, and the agent sets the label picked ({repo_label})
   #   repos: {owl: ~/src/owl, app: ~/src/app}   # label → repository; a label not listed is refused
 
 bindings:                        # your own keys on a row: a prompt for its agent, or a URL to open

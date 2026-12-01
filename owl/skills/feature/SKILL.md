@@ -1,8 +1,8 @@
 ---
 name: feature
 description: Implement a Linear issue end to end in the worktree owl opened for it - read the ticket, agree the approach, build in small commits, verify locally, then draft the pull request as a file the user approves before anything is pushed. Invoke manually with an issue key; do not auto-trigger.
-argument-hint: "[issue-key]"
-arguments: [issue]
+argument-hint: "[issue-key] [repo-label]"
+arguments: [issue, repo_label]
 disable-model-invocation: true
 compatibility: Requires git, an authenticated gh CLI and network access; the ticket comes through the Linear MCP tools (the linear module).
 allowed-tools:
@@ -51,9 +51,10 @@ With no project file, run the core workflow only.
 ## Step 1: Gather context
 
 1. **The ticket.** With the `linear` module: `get_issue $issue` - title, description, acceptance criteria, comments, labels, the parent issue and the project when there is one, and every document it links (`get_document`). Read all of it; the comments often hold the decision the description lacks. Without a tracker module, ask the user for the ticket's text.
-2. **Where you are.** `owl issue open` started you in a worktree on the branch Linear names for the issue - `git status`, `git branch --show-current`, `git log --oneline <base>..HEAD` say whether work already exists here. `<base>` is `<remote>/<default>` for an ordinary feature, which is what the next item settles; against the wrong one this log shows another branch's commits as if they were yours. `gh pr list --head <branch> --json number,title,isDraft,url` says whether a pull request already exists; if one does, this is a continuation: read it and its review comments before anything else. A bot reviewer's findings are verified against the code like anyone's, not repeated; where the repository has its own skill for that reviewer, act on them through it.
-3. **Whether you are a layer.** `git config --get branch.$(git branch --show-current).owlBase` answers it. A branch name means this issue was opened on another one's unmerged work (`owl issue open $issue --base <branch>`), and *that* branch is your `<base>` everywhere this skill says `<base>` — the trunk is not. Nothing printed, exit 1: an ordinary feature, which is the common case and needs none of what follows.
-3. **The codebase.** From the ticket's terms, find where the change lands: Grep for the names it uses, read the whole files around them and their callers, and note the tests that cover that area today. The project file's `## Design brief` says where routes, contracts, schemas and migrations live.
+2. **The Repo label.** `$repo_label` is set when owl's picker chose the repository you are in, because the issue had no label in its Repo group. Set it on the issue now, so every machine opens the issue in this repository without asking: with the `linear` module, `save_issue` on `$issue` with `addLabels: ["$repo_label"]`, then `get_issue` to see it among the labels. owl reads Linear and writes no label, so this is the one place it gets set. If the issue already has a label in that group, or the call fails, say so in one line and carry on: the label spares the next open a question, and is no reason to stop the work. With `$repo_label` empty there is nothing to set.
+3. **Where you are.** `owl issue open` started you in a worktree on the branch Linear names for the issue - `git status`, `git branch --show-current`, `git log --oneline <base>..HEAD` say whether work already exists here. `<base>` is `<remote>/<default>` for an ordinary feature, which is what the next item settles; against the wrong one this log shows another branch's commits as if they were yours. `gh pr list --head <branch> --json number,title,isDraft,url` says whether a pull request already exists; if one does, this is a continuation: read it and its review comments before anything else. A bot reviewer's findings are verified against the code like anyone's, not repeated; where the repository has its own skill for that reviewer, act on them through it.
+4. **Whether you are a layer.** `git config --get branch.$(git branch --show-current).owlBase` answers it. A branch name means this issue was opened on another one's unmerged work (`owl issue open $issue --base <branch>`), and *that* branch is your `<base>` everywhere this skill says `<base>` — the trunk is not. Nothing printed, exit 1: an ordinary feature, which is the common case and needs none of what follows.
+5. **The codebase.** From the ticket's terms, find where the change lands: Grep for the names it uses, read the whole files around them and their callers, and note the tests that cover that area today. The project file's `## Design brief` says where routes, contracts, schemas and migrations live.
 
 ## Step 2: Agree the approach
 
@@ -121,12 +122,12 @@ Pushing and opening are deliberately not among this skill's pre-approved tools: 
 1. **Re-read the draft file first** - the user may have edited it after you printed it. The file is the single source of truth.
 2. `git push -u <remote> <branch>`.
 3. `gh pr create --title <title> --body-file <the body, from the draft> --draft` (omit `--draft` when the file says `draft: false`), then print the pull request's URL. Linear picks it up through the branch name; the issue's state follows the integration's rules - there is nothing to post on the ticket.
-4. **A layer opens against the layer below** (Step 1.3 found a base): add `--base <base>` to that same command. The base is the whole of the stack: the pull request shows only this layer's commits, and `owl pr stack <N>` reads the line from each PR's base. Nothing else registers it.
+4. **A layer opens against the layer below** (Step 1.4 found a base): add `--base <base>` to that same command. The base is the whole of the stack: the pull request shows only this layer's commits, and `owl pr stack <N>` reads the line from each PR's base. Nothing else registers it.
 5. The user closes the workspace with `owl issue close $issue` when the pull request has merged; leave the worktree in place.
 
 ## When you are a layer and the ground moves
 
-Only for a branch with a base (Step 1.3). Everything here is about not rewriting someone else's work:
+Only for a branch with a base (Step 1.4). Everything here is about not rewriting someone else's work:
 
 - **The layer below changed.** `git fetch <remote> && git rebase <remote>/<base>`, then `git push --force-with-lease`. Rebase onto the *base*, never onto the trunk: onto the trunk you would drop the layer below's commits out from under your own.
 - **The layer below merged.** Your pull request may still target its branch. `git fetch <remote>` first: someone may have moved yours already. Then point it at the merged PR's base, `gh pr edit <your PR> --base <its base>`, and rebase onto that: `git rebase <remote>/<its base>` after a merge commit, whose history already holds the layer below's commits, or `git rebase --onto <remote>/<its base> <the merged PR's last commit>` after a squash, which leaves those commits behind; `gh pr view <the merged PR> --json headRefOid` gives that commit even once its branch is deleted. Then `git push --force-with-lease`.

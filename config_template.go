@@ -34,7 +34,7 @@ agent:
 
 issue:
   session: features              # tmux: one window per feature lives here; herdr and cmux need no container
-  prompt: "/owl:feature {key}"   # first prompt of a fresh feature; {key} is the issue's key (ENG-123)
+  prompt: "/owl:feature {key} {repo_label}"   # first prompt of a fresh feature; {key} is the issue's key (ENG-123), {repo_label} the label the picker chose for an issue repo_labels routes, which the agent sets in Linear (empty otherwise)
   claim: true                    # opening an issue makes it yours in Linear: triage, backlog or todo moves to the team's first started state, and an issue nobody holds is assigned to you; someone else's stays theirs. Needs a key with Write
   cmd: ""                        # the agent command a feature's workspace starts with, in place of agent.cmd — agent.cmd with --remote-control, say, to reach features from claude.ai/code and the Claude app. "" is agent.cmd
 
@@ -115,7 +115,7 @@ linear:                          # the issue tracker behind ` + "`owl issue`" + 
   account: ""                    # the 1Password account the item is in (its sign-in address), when more than one is signed in
   team: ""                       # the team's key (ENG in ENG-123): where ` + "`owl hoot`" + ` files issues, and — unless teams says otherwise — which keys in a branch name count as issues
   # teams: [DEV, LIFE]           # every team you file work under, when one team is not the whole story: which keys in a branch name are yours to follow. Defaults to the single team above; with neither set, a PR of yours never resolves to its feature's workspace
-  # repo_labels:                 # for teams whose work spans repositories: an issue opens in the repository its label in this group names, and one without such a label asks, then sets the label in Linear. A team repos names keeps that repository
+  # repo_labels:                 # for teams whose work spans repositories: an issue opens in the repository its label in this group names, and one without such a label asks. owl hands the label picked to the agent in issue.prompt's {repo_label}, and the feature skill sets it in Linear: owl itself writes no label. A team repos names keeps that repository
   #   group: Repo                # the label group, as Linear names it; the issue's labels in it are the choices
   #   repos:                     # label → repository, ~ expanded; a label not listed here is refused rather than opened where owl runs
   #     owl: ~/src/owl

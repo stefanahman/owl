@@ -39,7 +39,7 @@ func runIssueOpen(cfg Config, tracker Tracker, args []string, out io.Writer, arr
 		label: key,
 		name:  name,
 		dir:   wt,
-		first: strings.ReplaceAll(cfg.Issue.Prompt, "{key}", key),
+		first: issuePrompt(cfg.Issue.Prompt, key, label),
 		env:   map[string]string{"OWL_ISSUE": key, "OWL_BRANCH": name},
 		cmd:   cfg.Issue.Cmd,
 		// Named for the issue as Linear has it, as a project's
@@ -49,34 +49,33 @@ func runIssueOpen(cfg Config, tracker Tracker, args []string, out io.Writer, arr
 		// agent starts.
 		title: func() string { return sessionName(tracker, key) },
 	}
+	// The first prompt is typed only into a fresh conversation, and only
+	// when the caller brings none of its own: that is when the label
+	// reaches the agent. Asked before the open, which may start the
+	// conversation that would make the answer no.
+	handed := label != "" && o.prompt == "" && strings.Contains(cfg.Issue.Prompt, "{repo_label}") && !hasConversationFor(wt)
 	if err := ws.open(cfg, newWindows(cfg, features), repo, o.prompt, arrive, out); err != nil {
 		return err
 	}
-	label.save(tracker, key, out)
+	switch {
+	case handed:
+		fmt.Fprintf(out, "%s: the agent is handed %s, which the feature skill sets on the issue in Linear\n", key, label)
+	case label != "":
+		fmt.Fprintf(out, "%s: the agent was not handed %s (it starts on another prompt, or resumes a conversation): label the issue in Linear, or another machine will ask again\n", key, label)
+	}
 	if cfg.Issue.Claim {
 		claim(tracker, key, out)
 	}
 	return nil
 }
 
-// pendingLabel is a label chosen for an issue and not yet written. It
-// is written once the work is where the label says, so an open or an
-// adopt that refuses on the way leaves the issue as it was. The zero
-// value is nothing to write.
-type pendingLabel struct{ group, name string }
-
-// save writes the label and says so. Like a claim it never fails what
-// it follows: the choice was made, and a key that cannot write is a
-// line to read.
-func (p pendingLabel) save(tracker Tracker, key string, out io.Writer) {
-	if p.name == "" {
-		return
-	}
-	if err := tracker.Label(key, p.group, p.name); err != nil {
-		fmt.Fprintf(out, "%s: not labelled %s in Linear, so another machine will ask again: %v\n", key, p.name, err)
-		return
-	}
-	fmt.Fprintf(out, "%s: labelled %s in Linear\n", key, p.name)
+// issuePrompt is issue.prompt for one issue: {key}, and {repo_label}
+// for the label the picker chose. owl reads Linear and writes no label;
+// the agent does, through the feature skill, which takes the label as
+// its second argument. With nothing to hand over {repo_label} is
+// empty, and the prompt loses the space before it.
+func issuePrompt(prompt, key, label string) string {
+	return strings.TrimRight(strings.NewReplacer("{key}", key, "{repo_label}", label).Replace(prompt), " ")
 }
 
 // issueRepo is the repository an issue's work happens in. A team repos
@@ -87,29 +86,42 @@ func (p pendingLabel) save(tracker Tracker, key string, out io.Writer) {
 //  1. The mapped repository where a worktree is already checked out
 //     for it. A workspace reopens where it is, without asking Linear.
 //  2. The repository its label maps to.
-//  3. The repository pick maps to, when it has no label. That label is
-//     returned to be set on the issue once the workspace is up, so
-//     every machine opens it in the same place without asking.
+//  3. The repository pick maps to, when it has no label.
+//
+// The label it returns is the one to hand the agent: pick, when pick
+// is what placed the work, so the feature skill can set it on the issue
+// and every machine opens it in the same place without asking. owl
+// itself never writes it.
 //
 // None of them is the repository owl runs in. The list runs in one
 // repository, and an issue routed by label has its work in another.
-func issueRepo(cfg Config, tracker Tracker, key, pick string, out io.Writer) (string, pendingLabel, error) {
+func issueRepo(cfg Config, tracker Tracker, key, pick string, out io.Writer) (repo, label string, err error) {
 	rl, where, ok := cfg.labelRoute(key)
 	if !ok {
 		if pick != "" {
-			return "", pendingLabel{}, usageError(fmt.Sprintf("issue open: --repo picks a label, and %s is not routed by one (linear.repo_labels)", key))
+			return "", "", usageError(fmt.Sprintf("issue open: --repo picks a label, and %s is not routed by one (linear.repo_labels)", key))
 		}
 		repo, err := cfg.repoFor(key)
-		return repo, pendingLabel{}, err
+		return repo, "", err
+	}
+	if pick != "" {
+		if _, ok := rl.dir(pick); !ok {
+			return "", "", usageError(fmt.Sprintf("issue open: --repo %s is not a label %s.repos maps (%s)", pick, where, strings.Join(rl.labels(), ", ")))
+		}
 	}
 	for _, repo := range mappedRepos(rl) {
 		if _, _, ok := findIssueWorktree(repo, cfg.WorktreesDir, key); ok {
-			return repo, pendingLabel{}, nil
+			// adopt names the label of the repository it moved the work
+			// in, and that is the one the worktree is in.
+			if picked, err := labelRepo(rl, where, key, pick); pick != "" && err == nil && picked == repo {
+				return repo, pick, nil
+			}
+			return repo, "", nil
 		}
 	}
 	is, err := tracker.Issue(key)
 	if err != nil {
-		return "", pendingLabel{}, err
+		return "", "", err
 	}
 	if label := is.labelIn(rl.Group); label != "" {
 		repo, err := labelRepo(rl, where, key, label)
@@ -118,16 +130,13 @@ func issueRepo(cfg Config, tracker Tracker, key, pick string, out io.Writer) (st
 			// label is the issue's own say, and the newer one.
 			fmt.Fprintf(out, "%s carries %s in %s: opening it there, not in %s\n", key, label, rl.Group, pick)
 		}
-		return repo, pendingLabel{}, err
+		return repo, "", err
 	}
 	if pick == "" {
-		return "", pendingLabel{}, fmt.Errorf("%s has no %s label: pick one with --repo (%s), or from the issue list", key, rl.Group, strings.Join(rl.labels(), ", "))
+		return "", "", fmt.Errorf("%s has no %s label: pick one with --repo (%s), or from the issue list", key, rl.Group, strings.Join(rl.labels(), ", "))
 	}
-	if _, ok := rl.dir(pick); !ok {
-		return "", pendingLabel{}, usageError(fmt.Sprintf("issue open: --repo %s is not a label %s.repos maps (%s)", pick, where, strings.Join(rl.labels(), ", ")))
-	}
-	repo, err := labelRepo(rl, where, key, pick)
-	return repo, pendingLabel{rl.Group, pick}, err
+	repo, err = labelRepo(rl, where, key, pick)
+	return repo, pick, err
 }
 
 // labelRepo is the repository the label maps to, or why there is none:

@@ -27,7 +27,10 @@ documents, agrees the approach with you (and stops when the shape is
 yours to decide), builds in small conventional commits, verifies with
 the project's own checks, then writes the pull request as a file you
 approve — pushing and opening the PR are never pre-approved, and
-`Closes <key>` in the body hands the ticket back to Linear.
+`Closes <key>` in the body hands the ticket back to Linear. When owl's
+picker chose the repository for an issue with no Repo label, owl passes
+that label as a second argument, `/owl:feature <key> <label>`, and the
+skill sets it on the issue: owl itself only reads Linear.
 
 `/owl:review <number>` reviews a pull request the way a careful senior
 engineer would and never posts without you:

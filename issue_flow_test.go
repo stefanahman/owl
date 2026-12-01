@@ -433,6 +433,18 @@ func labelFixture(t *testing.T) (f *fixture, fake *fakeLinear, app string) {
 	return f, fake, app
 }
 
+// promptFor is the first prompt the agent of a workspace was handed:
+// open writes it to a file of the workspace's own, which the agent line
+// reads back.
+func promptFor(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(os.Getenv("XDG_STATE_HOME"), "owl", "prompts", name+".md"))
+	if err != nil {
+		t.Fatalf("no prompt for %s: %v", name, err)
+	}
+	return string(b)
+}
+
 // A team whose work spans repositories opens each issue where its Repo
 // label says: never where the list runs, which is where an issue of
 // such a team used to land. close finds it there, and so does a second
@@ -450,8 +462,10 @@ func TestIssueOpensWhereItsLabelSays(t *testing.T) {
 	if f.exists(filepath.Join(f.repo, ".worktrees.local", name)) {
 		t.Error("the issue was opened in the repository the list runs in")
 	}
-	if len(fake.labelled) != 0 {
-		t.Errorf("a labelled issue was labelled again: %q", fake.labelled)
+	// A labelled issue has no label to hand over: {repo_label} is empty,
+	// and so is the space before it.
+	if got := promptFor(t, name); got != "/owl:feature ENG-4160" {
+		t.Errorf("the agent was handed %q", got)
 	}
 	// The list, run in another repository, sees the worktree, and knows
 	// where a closed one would have left its conversation.
@@ -480,8 +494,8 @@ func TestIssueOpensWhereItsLabelSays(t *testing.T) {
 
 // An issue with no Repo label asks for one rather than opening where
 // the list runs. --repo is the answer: owl checks it, opens the issue in
-// that repository, and sets the label in Linear so that no machine asks
-// again.
+// that repository, and hands the label to the agent in its first
+// prompt, for the feature skill to set in Linear. owl writes nothing.
 func TestIssueOpenAsksForALabel(t *testing.T) {
 	f, fake, app := labelFixture(t)
 	name := "eng-4160-per-tenant-override"
@@ -501,19 +515,22 @@ func TestIssueOpenAsksForALabel(t *testing.T) {
 	if f.exists(filepath.Join(f.repo, ".worktrees.local", name)) || f.exists(filepath.Join(app, ".worktrees.local", name)) {
 		t.Fatal("an issue with no label was opened before one was picked")
 	}
-	if len(fake.labelled) != 0 {
-		t.Fatalf("a label was set before it was known to open: %q", fake.labelled)
-	}
 
 	out := f.openIssue("ENG-4160", "--repo", "app")
 	if !f.exists(filepath.Join(app, ".worktrees.local", name)) {
 		t.Fatalf("--repo app did not open in app's repository:\n%s", out)
 	}
-	if want := []string{"uuid-ENG-4160 label-app"}; !slices.Equal(fake.labelled, want) {
-		t.Errorf("issueAddLabel calls %q, want %q", fake.labelled, want)
+	if got := promptFor(t, name); got != "/owl:feature ENG-4160 app" {
+		t.Errorf("the agent was handed %q, want the label after the key", got)
 	}
-	if !strings.Contains(out, "ENG-4160: labelled app in Linear") {
-		t.Errorf("open does not say it set the label:\n%s", out)
+	if !strings.Contains(out, "ENG-4160: the agent is handed app, which the feature skill sets on the issue in Linear") {
+		t.Errorf("open does not say where the label went:\n%s", out)
+	}
+	// The claim is issue.claim's to make; a label, owl never writes.
+	for _, q := range fake.queries {
+		if strings.Contains(q, "mutation") && !strings.Contains(q, "issueUpdate(") {
+			t.Errorf("open wrote a label to Linear: %s", q)
+		}
 	}
 
 	// --repo means nothing to a team no label routes.
@@ -538,44 +555,33 @@ func TestIssueOpenRefusesALabelItDoesNotMap(t *testing.T) {
 	}
 }
 
-// A key that cannot write cannot set the label, and the issue opens all
-// the same: the choice was made, and what could not be saved is said.
-func TestIssueOpenWithAReadOnlyKeyStillOpens(t *testing.T) {
-	f, fake, app := labelFixture(t)
-	fake.readOnly = true
-	out := f.openIssue("ENG-4160", "--repo", "app")
-	if !f.exists(filepath.Join(app, ".worktrees.local", "eng-4160-per-tenant-override")) {
+// The label rides on issue.prompt, which a fresh conversation gets only
+// when no --prompt is given. When the agent starts on another prompt it
+// is not handed the label, and open says so: the issue is then labelled
+// in Linear by hand, or another machine asks again.
+func TestIssueOpenSaysWhenTheLabelIsNotHanded(t *testing.T) {
+	f, _, app := labelFixture(t)
+	name := "eng-4160-per-tenant-override"
+	out := f.openIssue("ENG-4160", "--repo", "app", "--prompt", "onboard it")
+	if !f.exists(filepath.Join(app, ".worktrees.local", name)) {
 		t.Fatalf("not opened:\n%s", out)
 	}
-	for _, want := range []string{"ENG-4160: not labelled app in Linear, so another machine will ask again", "read-only"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("output lacks %q:\n%s", want, out)
-		}
+	if got := promptFor(t, name); got != "onboard it" {
+		t.Errorf("the agent was handed %q, want the prompt given", got)
+	}
+	if !strings.Contains(out, "ENG-4160: the agent was not handed app") {
+		t.Errorf("open does not say the label went nowhere:\n%s", out)
 	}
 }
 
-// The label is written once the workspace is up: an open refused on
-// the way leaves the issue as it was.
-func TestIssueOpenRefusedSetsNoLabel(t *testing.T) {
-	f, fake, _ := labelFixture(t)
-	err := runIssue(f.cfg, []string{"open", "ENG-4160", "--repo", "app", "--base", "no-such-branch"}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "--base no-such-branch") {
-		t.Fatalf("open on a missing base: %v", err)
-	}
-	if len(fake.labelled) != 0 {
-		t.Errorf("a refused open labelled the issue: %q", fake.labelled)
-	}
-}
-
-// adopt labels an unlabelled issue with the label of the repository its
-// worktree is already in: the work has made the picker's choice. So
+// adopt hands the agent the label of the repository an unlabelled
+// issue's worktree is in: the work has made the picker's choice. So
 // does a worktree whose branch carries the key already, which open
-// would reopen where it is. The label is written once the work has
-// moved, and an adopt that refuses writes none.
-func TestIssueAdoptLabelsByTheWorktreesRepo(t *testing.T) {
+// would reopen where it is.
+func TestIssueAdoptHandsTheWorktreesLabel(t *testing.T) {
 	for _, branch := range []string{"cursor-flip", "fix/eng-4160-cursor"} {
 		t.Run(branch, func(t *testing.T) {
-			f, fake, app := labelFixture(t)
+			f, _, app := labelFixture(t)
 			from := filepath.Join(f.root, "app-cursor")
 			f.git(app, "worktree", "add", "-q", "-b", branch, from, "origin/main")
 			t.Chdir(from)
@@ -586,30 +592,27 @@ func TestIssueAdoptLabelsByTheWorktreesRepo(t *testing.T) {
 			if !strings.Contains(out, "moved "+from) {
 				t.Fatalf("not adopted:\n%s", out)
 			}
-			if want := []string{"uuid-ENG-4160 label-app"}; !slices.Equal(fake.labelled, want) {
-				t.Errorf("issueAddLabel calls %q, want %q", fake.labelled, want)
+			if !strings.Contains(out, "ENG-4160: the agent is handed app") {
+				t.Errorf("adopt did not hand the agent the label:\n%s", out)
 			}
 		})
 	}
 }
 
-func TestIssueAdoptRefusedSetsNoLabel(t *testing.T) {
-	f, fake, app := labelFixture(t)
-	// A branch that carries another issue's key.
+// adopt refuses a worktree that is another issue's, and one in a
+// repository no label maps, saying which rather than pointing at a
+// flag it does not take.
+func TestIssueAdoptRefusesWorkItCannotPlace(t *testing.T) {
+	f, _, app := labelFixture(t)
 	other := filepath.Join(f.root, "app-other")
 	f.git(app, "worktree", "add", "-q", "-b", "eng-4159-other", other, "origin/main")
 	if _, err := f.adopt("ENG-4160", other); err == nil || !strings.Contains(err.Error(), "carries ENG-4159, not ENG-4160") {
 		t.Errorf("adopt of another issue's branch: %v", err)
 	}
-	// A worktree in a repository no label maps: named as that, and not
-	// as a flag adopt does not take.
 	unmapped := filepath.Join(f.root, "repo-other")
 	f.git(f.repo, "worktree", "add", "-q", "-b", "cursor-flip", unmapped, "origin/main")
 	if _, err := f.adopt("ENG-4160", unmapped); err == nil || !strings.Contains(err.Error(), "is not a repository linear.repo_labels.repos maps") {
 		t.Errorf("adopt from an unmapped repository: %v", err)
-	}
-	if len(fake.labelled) != 0 {
-		t.Errorf("a refused adopt labelled the issue: %q", fake.labelled)
 	}
 }
 

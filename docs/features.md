@@ -109,20 +109,25 @@ linear:
 DEV-106, labelled `owl` in the Repo group, opens in `~/src/owl`. An
 issue with no label in the group opens nowhere until one is picked. In
 the list, Enter, `s` or a prompt key on it shows the mapped labels
-first; from a shell it is `owl issue open DEV-106 --repo owl`. owl then
-sets that label on the issue in Linear, so every machine opens it in
-the same place without asking. That write needs a key with Write. On a
-read-only key owl says the label was not saved and opens the issue
-anyway. A label the map does not name is refused. None of these opens
-where owl runs.
+first; from a shell it is `owl issue open DEV-106 --repo owl`. A label
+the map does not name is refused. None of these opens where owl runs.
+
+owl reads Linear and writes no label. It hands the label picked to the
+agent in the first prompt, as `{repo_label}` in `issue.prompt`: the
+default is `/owl:feature {key} {repo_label}`, and the feature skill sets
+the label on the issue through the Linear MCP, so every machine opens
+it in the same place without asking. owl's key can stay read-only. The
+first prompt goes only to a fresh conversation, and only when no
+`--prompt` is given; when the agent is not handed the label, owl says
+so, and the issue is labelled in Linear by hand.
 
 A worktree already checked out for the issue in one of the mapped
 repositories wins over the label, so a workspace reopens where it is,
 without a call to Linear. `close` looks in the mapped repositories for
 the worktree or a branch carrying the key, and then where owl runs,
 which is where an issue opened before `repo_labels` existed still sits.
-`adopt` gives an unlabelled issue the label of the repository its
-worktree is in. A team `repos` names keeps that repository, label or
+`adopt` hands the agent the label of the repository an unlabelled
+issue's worktree is in. A team `repos` names keeps that repository, label or
 not. The group allows one label per issue and owl gives an issue one
 worktree, so work that spans two repositories is one issue per
 repository.

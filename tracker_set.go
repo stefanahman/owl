@@ -224,18 +224,6 @@ func (s trackerSet) Claim(key string) (Claimed, error) {
 	return tryEach(s, key, Tracker.Claim, func(*Claimed, string) {}, func(Claimed) bool { return true })
 }
 
-// Label goes where Claim goes, for the same reason: a label is the
-// issue's own workspace's, and so is the group it sits in.
-func (s trackerSet) Label(key, group, name string) error {
-	if w, ok := s.forKey(key); ok {
-		return w.tracker.Label(key, group, name)
-	}
-	_, err := tryEach(s, key, func(t Tracker, key string) (struct{}, error) {
-		return struct{}{}, t.Label(key, group, name)
-	}, func(*struct{}, string) {}, func(struct{}) bool { return true })
-	return err
-}
-
 // Create files in the one workspace that says where new issues go.
 // A claim writes to the issue's own workspace, which its key names;
 // a new issue has no key yet, so which of several workspaces it goes

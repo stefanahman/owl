@@ -52,9 +52,6 @@ type Tracker interface {
 	// holds is assigned to the user. Someone else's assignment is left
 	// as it is and named in the answer.
 	Claim(key string) (Claimed, error)
-	// Label adds the label of that name inside the group to the issue:
-	// `owl` in the Repo group, which says where the issue's work goes.
-	Label(key, group, name string) error
 }
 
 // Claimed is what a claim changed. From and To are state names, empty
@@ -703,51 +700,6 @@ func (l Linear) Claim(key string) (Claimed, error) {
 		return Claimed{}, errors.New("linear: issueUpdate did not succeed")
 	}
 	return c, nil
-}
-
-// labelQuery finds the issue and the label in one request. By name and
-// parent, both ignoring case, because that is how the config names
-// them, and Linear's ids are nothing anyone writes down. Only the
-// workspace's labels and the issue's own team's: another team may have
-// a Repo group with an `owl` of its own, and its label is not one this
-// issue can carry. Verified on the live API, the `or:` included: a
-// name it does not have comes back empty, not as the whole group.
-const labelQuery = `query($id: String!, $group: String!, $name: String!, $team: String!) { issue(id: $id) { id } issueLabels(filter: { name: { eqIgnoreCase: $name }, parent: { name: { eqIgnoreCase: $group } }, or: [ { team: { null: true } }, { team: { key: { eq: $team } } } ] }) { nodes { id } } }`
-
-// Label is one read and one write. A label the group does not have is
-// an error, not a label made on the spot: a typo would otherwise become
-// a label every issue's picker offers from then on.
-func (l Linear) Label(key, group, name string) error {
-	var r struct {
-		Issue struct {
-			ID string `json:"id"`
-		} `json:"issue"`
-		IssueLabels struct {
-			Nodes []struct {
-				ID string `json:"id"`
-			} `json:"nodes"`
-		} `json:"issueLabels"`
-	}
-	team, _, _ := strings.Cut(key, "-")
-	if err := l.query(labelQuery, map[string]any{"id": key, "group": group, "name": name, "team": strings.ToUpper(team)}, &r); err != nil {
-		return err
-	}
-	if len(r.IssueLabels.Nodes) == 0 {
-		return fmt.Errorf("linear: no label %s in the %s group, among the workspace's labels and %s's", name, group, strings.ToUpper(team))
-	}
-	var u struct {
-		IssueAddLabel struct {
-			Success bool `json:"success"`
-		} `json:"issueAddLabel"`
-	}
-	m := `mutation($id: String!, $labelId: String!) { issueAddLabel(id: $id, labelId: $labelId) { success } }`
-	if err := l.query(m, map[string]any{"id": r.Issue.ID, "labelId": r.IssueLabels.Nodes[0].ID}, &u); err != nil {
-		return err
-	}
-	if !u.IssueAddLabel.Success {
-		return errors.New("linear: issueAddLabel did not succeed")
-	}
-	return nil
 }
 
 // newTracker is the tracker for this configuration: one workspace's

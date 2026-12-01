@@ -9,7 +9,7 @@ owl pr start <N> [--prompt TEXT] [--stack] the same without going there: no wind
 owl pr close [--force] [--stack] [<N>]     remove the worktree, branch and window, or with --stack the stack workspace whose line holds N, or the one named `stack-…`; N is inferred from inside a workspace
 owl pr stack <N> [--json]             the stack PR N is a layer of: the line from the trunk through N, the tips where it forks, and the notes directory
 owl issue                             the open issues assigned to you; a table when stdout is not a terminal
-owl issue open <KEY> [--prompt TEXT] [--base BRANCH] [--repo LABEL]  open (or focus) the feature workspace of issue KEY, and claim the issue; --repo labels an unlabelled issue routed by repo_labels
+owl issue open <KEY> [--prompt TEXT] [--base BRANCH] [--repo LABEL]  open (or focus) the feature workspace of issue KEY, and claim the issue; --repo picks the repository of an unlabelled issue routed by repo_labels
 owl issue start <KEY> [--prompt TEXT] [--base BRANCH] [--repo LABEL] the same without going there
 owl issue close [--force] [<KEY>]     remove the feature's worktree, local branch and window
 owl issue adopt <KEY> [<dir>]         move work begun before its issue — the worktree you are in, or dir — to the issue's workspace with its branch and conversation, and open it
