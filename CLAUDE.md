@@ -16,6 +16,14 @@ shell finds it, documented, and — at a milestone — tagged so the cask
 other machines install catches up. Do all of it, in this order, and
 say which steps you did and which you left.
 
+Some steps change Stefan's machine, not this repo: `make install`,
+every `brew` command, and every `claude plugin` command that installs
+or updates. An agent on his machines does not run them, and a deny rule
+refuses them (eden-gardens `docs/never.md`, line 13). It stops before
+each one and ends its hand-off with the exact commands for Stefan to
+run, followed by the checks that need them (`zsh -lc` below, the
+cask's `--version`). The rest of the steps are the agent's.
+
 ## 1. Build and test
 
 ```sh
@@ -56,7 +64,7 @@ trailers.
 
 ```sh
 git push origin main
-make install BIN=~/.eden/bin     # the checkout build, versioned by git describe
+make install BIN=~/.eden/bin     # Stefan's: the checkout build, versioned by git describe
 ```
 
 That install runs twice: once here, and **again after the tag is
@@ -80,8 +88,10 @@ On Stefan's machine a login shell puts `/opt/homebrew/bin` before
 release, while hotkeys and spaces prefer the checkout. `zsh -lc
 'command -v owl; owl --version'` says which answers, and it is the
 check that matters: a build only you invoke proves nothing about the
-command Stefan types. Run the new surface that way before calling it
-done — `zsh -lc 'owl project'`, not `go run .`. Two failures wear this
+command Stefan types. The new surface is checked that way — `zsh -lc
+'owl project'`, not `go run .` — after Stefan's install, so an agent
+puts that check in its hand-off and tries its own build with
+`bin/owl` from `make build`. Two failures wear this
 face: `unknown command <noun>` for a command the cask predates, and
 `field X not found in type main.Config` for a config key it predates.
 
@@ -109,7 +119,7 @@ versions agree; `claude plugin tag --dry-run ./owl` does, and exits 1
 when they disagree. CI runs all three.
 
 Getting a plugin change onto this machine takes two commands and a
-restart, and each does a different thing:
+restart, and each does a different thing. Both are Stefan's to run:
 
 ```sh
 claude plugin marketplace update owl   # the catalogue: pulls the marketplace clone
@@ -149,7 +159,9 @@ stefanahman/homebrew-tap. That last step needs the repository secret
 `HOMEBREW_TAP_GITHUB_TOKEN`, a fine-grained token with contents:write
 on the tap; when it is missing or expired the release itself succeeds
 and the cask silently stays behind, so read the run's log, not just its
-conclusion. Then, in the background so the next step is not blocked:
+conclusion. Then, in the background so the next step is not blocked
+(the agent runs the first line; the rest are Stefan's, the
+`--version` check after his upgrade):
 
 ```sh
 gh run list --workflow release --branch v0.10.1 --json status,conclusion   # until completed success
@@ -176,7 +188,7 @@ mux vX.Y.Z — <why>`, and ship owl.
 ## Gotchas that cost a day
 
 - The cask shadows the checkout in login shells, and the checkout
-  copy goes stale the moment you tag without reinstalling (sections
+  copy goes stale the moment you tag, until Stefan reinstalls (sections
   3 and 5).
 - A `go test … | tail -1` printed FAIL and the commit went through:
   the pipeline's status is tail's.
