@@ -1,0 +1,34 @@
+# Who lands a pull request in this repository, by the paths it changes.
+# pr-land reads this file on main, never a pull request's own copy
+# (eden-gardens' tools/pr-land, "pr-land --help"):
+#   1  an agent lands it
+#   2  an agent lands it after the fresh review; the morning digest lists it
+#   3  Stefan lands it
+# A line is "<tier> <pattern>": * matches within a folder, ** any number
+# of folders. A path takes the highest tier of the lines that match it,
+# and tier 3 when none does.
+
+# Words for people.
+1 README.md
+1 CONTRIBUTING.md
+1 docs/**
+
+# The code ships only at a tag. The plugin's skills reach Stefan's
+# machines from main, at his eden update claude; a path cannot tell
+# wording that loosens from wording that does not, so they are tier 2.
+2 *.go
+2 go.mod
+2 go.sum
+2 Makefile
+2 e2e/**
+2 owl/**
+2 .claude-plugin/**
+2 AGENTS.md
+2 CLAUDE.md
+2 LICENSE
+2 .gitattributes
+2 .gitignore
+
+# CI, the release that rewrites the cask, and this map: tier 3.
+3 .github/**
+3 .goreleaser.yaml
