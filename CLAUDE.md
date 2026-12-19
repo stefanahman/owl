@@ -179,28 +179,38 @@ zsh -lc 'command -v owl; owl --version'   # and what his terminal answers
 ls -l ~/.eden/bin/owl                     # absent: the hotkeys run the cask too
 ```
 
-A cloud thread does not push the tag. It hands Stefan the release as
-one block he can paste into any terminal: every git command names the
-checkout, each step runs only when the one before it succeeded, and
-each wait is a command, not a comment. A block that assumed the owl
-checkout tagged steflix-stacks, and one with "once the release run is
-green" as a comment ran `eden update packages` before the cask existed.
-The minute after the release is for `brew update`: it skips a tap
-whose branch GitHub's API reports unchanged, and that answer is cached
-for 60 seconds (`cache-control: max-age=60`).
+A cloud thread does not push the tag. It hands Stefan the whole
+release as one block he can paste into any Mac terminal, from any
+folder. It defines a function and runs it: every step names the
+checkout, tags `origin/main` without touching his working tree, waits
+for CI at that commit and for the release run, reads the run's log for
+the push to the tap before installing, and stops with a line that says
+why. The thread fills in the version and the batch, and adds after the
+last line the `zsh -lc` checks of the change's own surface.
 
 ```sh
-o=~/Development/owl; v=v0.10.1
-git -C $o checkout main && git -C $o pull --ff-only &&
-  [ "$(gh -R stefanahman/owl run list --workflow ci --branch main --limit 1 --json conclusion -q '.[0].conclusion')" = success ] &&
-  git -C $o tag -a $v -m "owl ${v#v}: <the batch, one line>" && git -C $o push origin $v &&
-  until id=$(gh -R stefanahman/owl run list --workflow release --branch $v --limit 1 --json databaseId -q '.[0].databaseId') && [ -n "$id" ]; do sleep 5; done &&
-  gh -R stefanahman/owl run watch --exit-status "$id" &&
-  sleep 60 && eden update packages &&
+owl_release() {
+  local o=~/Development/owl r=stefanahman/owl v=$1 sha ci id i
+  git -C $o fetch -q origin main || { echo "stopped: cannot fetch owl's main"; return 1; }
+  sha=$(git -C $o rev-parse origin/main)
+  ci=$(gh -R $r run list --workflow ci --commit $sha --limit 1 --json databaseId -q '.[0].databaseId')
+  [ -n "$ci" ] || { echo "stopped: no CI run for $sha yet; paste again in a minute"; return 1; }
+  gh -R $r run watch --exit-status $ci >/dev/null || { echo "stopped: CI is red at $sha"; return 1; }
+  git -C $o tag -a $v -m "owl ${v#v}: $2" $sha && git -C $o push -q origin $v || { echo "stopped: tag $v not pushed"; return 1; }
+  for i in {1..60}; do
+    id=$(gh -R $r run list --workflow release --branch $v --limit 1 --json databaseId -q '.[0].databaseId')
+    [ -n "$id" ] && break; sleep 5
+  done
+  [ -n "$id" ] || { echo "stopped: no release run for $v after 5 minutes"; return 1; }
+  gh -R $r run watch --exit-status $id >/dev/null || { echo "stopped: release run $id failed"; return 1; }
+  gh -R $r run view $id --log | grep -q 'pushing.*homebrew-tap' || { echo "stopped: the cask was not pushed; check HOMEBREW_TAP_GITHUB_TOKEN"; return 1; }
+  eden update packages || return 1
+  [ "$(/opt/homebrew/bin/owl --version)" = "owl ${v#v}" ] || { echo "stopped: the cask is not ${v#v} yet; run eden update packages again"; return 1; }
   zsh -lc 'command -v owl; owl --version'
+  ! ls ~/.eden/bin/owl 2>/dev/null || echo "a copy in ~/.eden/bin shadows the cask: remove it"
+}
+owl_release v0.10.1 "<the batch, one line>"
 ```
-
-The thread then reads the run's log for the push to the tap, as above.
 
 Patch for fixes and additions, minor for a new command or config key
 (a removed key gets a migration error naming the new place — see
@@ -222,6 +232,10 @@ mux vX.Y.Z — <why>`, and ship owl.
 - A `make install` copy in `~/.eden/bin` came first on the launchers'
   PATH and went stale at the next tag, so the hotkeys ran an old owl
   while the terminal ran the cask. No copy goes there now (section 3).
+- A hand-off block that named no checkout, pasted on steflix, tagged
+  steflix-stacks; one that said "once the release run is green" in a
+  comment ran `eden update packages` before the cask existed. A
+  release handed to Stefan is the function in section 5.
 - A `go test … | tail -1` printed FAIL and the commit went through:
   the pipeline's status is tail's.
 - A tag made while a rebase was stopped pointed at the wrong commit;
