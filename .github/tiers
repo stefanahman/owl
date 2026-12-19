@@ -1,0 +1,26 @@
+# Who lands a pull request in this repository, by the paths it changes.
+# pr-land reads this file on main, never a pull request's own copy
+# (eden-gardens' tools/pr-land, "pr-land --help"):
+#   1  an agent lands it
+#   2  an agent lands it after the fresh review
+#   3  Stefan lands it
+# A line is "<tier> <pattern>": * matches within a folder, ** any number
+# of folders. A path takes the highest tier of the lines that match it,
+# and tier 3 when none does.
+#
+# Tier 3 is the foundation and what is critical, Stefan's words
+# (2026-12-19): here CI, the Makefile whose lint and test CI runs, and
+# the release, which rewrites the cask every machine installs. pr-land's
+# floor adds the plugin's manifests and hooks. Everything else, the
+# code, the tests and the skills, lands after the fresh review: a change
+# reaches Stefan's machines only at a tag and his eden update, and a
+# mistake is patched or rolled back. owl runs no review check, so
+# pr-land cannot wait for the review here: the thread that lands holds
+# itself to it (eden-gardens' git.md). The list grows from what goes
+# wrong: a bad landing whose paths should have been Stefan's adds a line
+# here.
+
+2 **
+3 .github/**
+3 .goreleaser.yaml
+3 Makefile
