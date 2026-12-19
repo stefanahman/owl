@@ -146,7 +146,8 @@ in Stefan's terminal answers `unknown command`, and anything wired to
 it — a spaces workspace, a hotkey — is broken. Everything else batches:
 tag when a feature is complete, at the end of a chunk of work, or when
 asked. Before tagging: tree clean, no rebase in progress, HEAD pushed,
-CI green at HEAD.
+CI green at HEAD. A cloud thread pushes no tag: it hands Stefan the
+`owl_release` function further down instead.
 
 ```sh
 git tag -a v0.10.1 -m "owl 0.10.1: <the batch, one line>"
@@ -187,33 +188,34 @@ A cloud thread does not push the tag. Once its pull request has
 landed, it hands Stefan the whole release as one block he can paste
 into any Mac terminal, from any folder. The block defines a function
 and runs it. It tags `origin/main` of the owl checkout, after checking
-that the landed commit is in it, and leaves his working tree alone. It
+that the landed commit is in it, and leaves his working tree alone;
+once the tag is on GitHub, it works from the tag's commit. It
 waits for CI at that commit and for the release run, reads the run's
 log for the push to the tap, installs, and compares the version. At the
 first failure it stops with a line that says why and what to do, and
 pasted again it picks up where it stopped. The thread fills in the
 version, the merge commit pr-land printed and the batch, in single
-quotes (zsh expands `!` in double quotes), and chains the `zsh -lc`
+quotes with no apostrophe inside (zsh expands `!` in double quotes, and
+an apostrophe ends single ones), and chains the `zsh -lc`
 checks of the change's own surface after the call with `&&`, so they
 run only after a release that worked.
 
 ```sh
 owl_release() {
   local o=~/Development/owl r=stefanahman/owl v=$1 sha ci id t i
+  case $v in v[0-9]*) ;; *) echo "stopped: the version starts with v, like v0.10.1"; return 1;; esac
   git -C $o fetch -q origin main || { echo "stopped: cannot fetch owl's main into $o"; return 1; }
-  sha=$(git -C $o rev-parse origin/main)
-  git -C $o merge-base --is-ancestor $2 $sha || { echo "stopped: $2 is not on owl's main yet; land it first"; return 1; }
+  t=$(git -C $o ls-remote origin "refs/tags/$v^{}" | cut -f1)
+  if [ -n "$t" ]; then sha=$t; else sha=$(git -C $o rev-parse origin/main); fi
+  git -C $o merge-base --is-ancestor $2 $sha || { echo "stopped: $2 is not in $sha; land it first"; return 1; }
   ci=$(gh -R $r run list --workflow ci --commit $sha --limit 1 --json databaseId -q '.[0].databaseId')
   [ -n "$ci" ] || { echo "stopped: no CI run for $sha yet, or gh failed above; paste again in a minute"; return 1; }
   echo "waiting for CI at $sha"
-  gh -R $r run watch --exit-status $ci >/dev/null || { echo "stopped: CI is red at $sha"; return 1; }
-  t=$(git -C $o ls-remote origin "refs/tags/$v^{}" | cut -f1)
+  gh -R $r run watch --exit-status $ci >/dev/null || { echo "stopped: CI is red at $sha, or gh failed above"; return 1; }
   if [ -z "$t" ]; then
     git -C $o rev-parse -q --verify refs/tags/$v >/dev/null || git -C $o tag -a $v -m "owl ${v#v}: $3" $sha || { echo "stopped: tag $v not made"; return 1; }
-    [ "$(git -C $o rev-parse $v^{})" = $sha ] || { echo "stopped: local tag $v is not at $sha; git -C $o tag -d $v, then paste again"; return 1; }
+    [ "$(git -C $o rev-parse "$v^{}")" = $sha ] || { echo "stopped: local tag $v is not at $sha; git -C $o tag -d $v, then paste again"; return 1; }
     git -C $o push -q origin $v || { echo "stopped: tag $v not pushed"; return 1; }
-  elif [ "$t" != $sha ]; then
-    echo "stopped: $v is already on GitHub at $t, not $sha"; return 1
   fi
   echo "waiting for the release run of $v"
   for i in {1..60}; do
@@ -221,15 +223,18 @@ owl_release() {
     [ -n "$id" ] && break; sleep 5
   done
   [ -n "$id" ] || { echo "stopped: no release run for $v after 5 minutes; look at github.com/$r/actions, then paste again"; return 1; }
-  gh -R $r run watch --exit-status $id >/dev/null || { echo "stopped: release run $id failed; gh -R $r run rerun $id --failed, then paste again"; return 1; }
-  for i in {1..6}; do
-    gh -R $r run view $id --log 2>/dev/null | grep -q 'pushing.*homebrew-tap' && break; i=; sleep 10
+  gh -R $r run watch --exit-status $id >/dev/null || { echo "stopped: release run $id failed, or gh failed above; if it is red: gh -R $r run rerun $id --failed, then paste again"; return 1; }
+  echo "reading run $id's log for the cask's push"
+  for i in 1 2 3 4 5 6; do
+    gh -R $r run view $id --log 2>/dev/null | grep -q 'pushing.*homebrew-tap' && break
+    [ $i = 6 ] && i= || sleep 10
   done
-  [ -n "$i" ] || { echo "stopped: run $id did not push the cask; renew HOMEBREW_TAP_GITHUB_TOKEN, gh -R $r run rerun $id, then paste again"; return 1; }
+  [ -n "$i" ] || { echo "stopped: run $id did not push the cask; renew HOMEBREW_TAP_GITHUB_TOKEN and ask a thread to push the cask for $v"; return 1; }
   eden update packages || { echo "stopped: eden update packages failed; paste again"; return 1; }
   [ "$(/opt/homebrew/bin/owl --version)" = "owl ${v#v}" ] || { echo "stopped: the cask is not ${v#v} yet; paste again"; return 1; }
   zsh -lc 'command -v owl; owl --version'
   ! ls ~/.eden/bin/owl 2>/dev/null || { echo "stopped: a copy in ~/.eden/bin shadows the cask; remove it"; return 1; }
+  echo "owl ${v#v} is released and installed"
 }
 owl_release v0.10.1 <merge commit> '<the batch, one line>'
 ```
