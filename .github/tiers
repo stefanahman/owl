@@ -15,14 +15,14 @@
 
 # The code ships only at a tag. The plugin's skills reach Stefan's
 # machines from main, at his eden update claude; a path cannot tell
-# wording that loosens from wording that does not, so they are tier 2.
+# wording that loosens from wording that does not, so they are tier 2,
+# except where they grant tools (below).
 2 *.go
 2 go.mod
 2 go.sum
 2 Makefile
 2 e2e/**
 2 owl/**
-2 .claude-plugin/**
 2 AGENTS.md
 2 CLAUDE.md
 2 LICENSE
@@ -32,3 +32,10 @@
 # CI, the release that rewrites the cask, and this map: tier 3.
 3 .github/**
 3 .goreleaser.yaml
+
+# Each SKILL.md's allowed-tools lets the skill run tools without asking,
+# and the plugin's manifests say what loads. pr-land keeps the manifests
+# in tier 3 in every repository anyway.
+3 owl/skills/*/SKILL.md
+3 .claude-plugin/**
+3 owl/.claude-plugin/**
