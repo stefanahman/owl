@@ -170,46 +170,68 @@ gh run view <databaseId> --log | grep 'pushing.*homebrew-tap'   # the cask pushe
 The work ends there: the tag is pushed, the release run is green, and
 its log shows the push to the tap, which the green run says succeeded.
 The hand-off gives Stefan his part, which upgrades the cask from the
-tap, and the checks after it:
+tap, and the checks after it: the cask's version, which other machines
+get; what his terminal answers; and no copy in `~/.eden/bin`, so the
+hotkeys run the cask too. A block he pastes has no `#` comments: his
+interactive zsh does not set `interactive_comments`, so it passes them
+on as arguments.
 
 ```sh
 eden update packages
-/opt/homebrew/bin/owl --version           # the cask is what other machines get
-zsh -lc 'command -v owl; owl --version'   # and what his terminal answers
-ls -l ~/.eden/bin/owl                     # absent: the hotkeys run the cask too
+/opt/homebrew/bin/owl --version
+zsh -lc 'command -v owl; owl --version'
+ls -l ~/.eden/bin/owl
 ```
 
-A cloud thread does not push the tag. It hands Stefan the whole
-release as one block he can paste into any Mac terminal, from any
-folder. It defines a function and runs it: every step names the
-checkout, tags `origin/main` without touching his working tree, waits
-for CI at that commit and for the release run, reads the run's log for
-the push to the tap before installing, and stops with a line that says
-why. The thread fills in the version and the batch, and adds after the
-last line the `zsh -lc` checks of the change's own surface.
+A cloud thread does not push the tag. Once its pull request has
+landed, it hands Stefan the whole release as one block he can paste
+into any Mac terminal, from any folder. The block defines a function
+and runs it. It tags `origin/main` of the owl checkout, after checking
+that the landed commit is in it, and leaves his working tree alone. It
+waits for CI at that commit and for the release run, reads the run's
+log for the push to the tap, installs, and compares the version. At the
+first failure it stops with a line that says why and what to do, and
+pasted again it picks up where it stopped. The thread fills in the
+version, the merge commit pr-land printed and the batch, in single
+quotes (zsh expands `!` in double quotes), and chains the `zsh -lc`
+checks of the change's own surface after the call with `&&`, so they
+run only after a release that worked.
 
 ```sh
 owl_release() {
-  local o=~/Development/owl r=stefanahman/owl v=$1 sha ci id i
-  git -C $o fetch -q origin main || { echo "stopped: cannot fetch owl's main"; return 1; }
+  local o=~/Development/owl r=stefanahman/owl v=$1 sha ci id t i
+  git -C $o fetch -q origin main || { echo "stopped: cannot fetch owl's main into $o"; return 1; }
   sha=$(git -C $o rev-parse origin/main)
+  git -C $o merge-base --is-ancestor $2 $sha || { echo "stopped: $2 is not on owl's main yet; land it first"; return 1; }
   ci=$(gh -R $r run list --workflow ci --commit $sha --limit 1 --json databaseId -q '.[0].databaseId')
-  [ -n "$ci" ] || { echo "stopped: no CI run for $sha yet; paste again in a minute"; return 1; }
+  [ -n "$ci" ] || { echo "stopped: no CI run for $sha yet, or gh failed above; paste again in a minute"; return 1; }
+  echo "waiting for CI at $sha"
   gh -R $r run watch --exit-status $ci >/dev/null || { echo "stopped: CI is red at $sha"; return 1; }
-  git -C $o tag -a $v -m "owl ${v#v}: $2" $sha && git -C $o push -q origin $v || { echo "stopped: tag $v not pushed"; return 1; }
+  t=$(git -C $o ls-remote origin "refs/tags/$v^{}" | cut -f1)
+  if [ -z "$t" ]; then
+    git -C $o rev-parse -q --verify refs/tags/$v >/dev/null || git -C $o tag -a $v -m "owl ${v#v}: $3" $sha || { echo "stopped: tag $v not made"; return 1; }
+    [ "$(git -C $o rev-parse $v^{})" = $sha ] || { echo "stopped: local tag $v is not at $sha; git -C $o tag -d $v, then paste again"; return 1; }
+    git -C $o push -q origin $v || { echo "stopped: tag $v not pushed"; return 1; }
+  elif [ "$t" != $sha ]; then
+    echo "stopped: $v is already on GitHub at $t, not $sha"; return 1
+  fi
+  echo "waiting for the release run of $v"
   for i in {1..60}; do
     id=$(gh -R $r run list --workflow release --branch $v --limit 1 --json databaseId -q '.[0].databaseId')
     [ -n "$id" ] && break; sleep 5
   done
-  [ -n "$id" ] || { echo "stopped: no release run for $v after 5 minutes"; return 1; }
-  gh -R $r run watch --exit-status $id >/dev/null || { echo "stopped: release run $id failed"; return 1; }
-  gh -R $r run view $id --log | grep -q 'pushing.*homebrew-tap' || { echo "stopped: the cask was not pushed; check HOMEBREW_TAP_GITHUB_TOKEN"; return 1; }
-  eden update packages || return 1
-  [ "$(/opt/homebrew/bin/owl --version)" = "owl ${v#v}" ] || { echo "stopped: the cask is not ${v#v} yet; run eden update packages again"; return 1; }
+  [ -n "$id" ] || { echo "stopped: no release run for $v after 5 minutes; look at github.com/$r/actions, then paste again"; return 1; }
+  gh -R $r run watch --exit-status $id >/dev/null || { echo "stopped: release run $id failed; gh -R $r run rerun $id --failed, then paste again"; return 1; }
+  for i in {1..6}; do
+    gh -R $r run view $id --log 2>/dev/null | grep -q 'pushing.*homebrew-tap' && break; i=; sleep 10
+  done
+  [ -n "$i" ] || { echo "stopped: run $id did not push the cask; renew HOMEBREW_TAP_GITHUB_TOKEN, gh -R $r run rerun $id, then paste again"; return 1; }
+  eden update packages || { echo "stopped: eden update packages failed; paste again"; return 1; }
+  [ "$(/opt/homebrew/bin/owl --version)" = "owl ${v#v}" ] || { echo "stopped: the cask is not ${v#v} yet; paste again"; return 1; }
   zsh -lc 'command -v owl; owl --version'
-  ! ls ~/.eden/bin/owl 2>/dev/null || echo "a copy in ~/.eden/bin shadows the cask: remove it"
+  ! ls ~/.eden/bin/owl 2>/dev/null || { echo "stopped: a copy in ~/.eden/bin shadows the cask; remove it"; return 1; }
 }
-owl_release v0.10.1 "<the batch, one line>"
+owl_release v0.10.1 <merge commit> '<the batch, one line>'
 ```
 
 Patch for fixes and additions, minor for a new command or config key
