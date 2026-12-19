@@ -15,14 +15,16 @@
 
 # The code ships only at a tag. The plugin's skills reach Stefan's
 # machines from main, at his eden update claude; a path cannot tell
-# wording that loosens from wording that does not, so they are tier 2,
-# except where they grant tools (below).
+# wording that loosens from wording that does not, so what they read is
+# tier 2. A SKILL.md is tier 3 (below).
 2 *.go
 2 go.mod
 2 go.sum
 2 Makefile
 2 e2e/**
-2 owl/**
+1 owl/README.md
+2 owl/skills/*/modules/**
+2 owl/skills/review/writing-style.md
 2 AGENTS.md
 2 CLAUDE.md
 2 LICENSE
@@ -35,7 +37,10 @@
 
 # Each SKILL.md's allowed-tools lets the skill run tools without asking,
 # and the plugin's manifests say what loads. pr-land keeps the manifests
-# in tier 3 in every repository anyway.
+# in tier 3 in every repository anyway. No line above matches these, so
+# they are tier 3 without the lines below too: leaving a tier-3 path out
+# keeps it in tier 3, and only a line that lowers a path could let one
+# through. A new file under owl/ is tier 3 until a line lowers it.
 3 owl/skills/*/SKILL.md
 3 .claude-plugin/**
 3 owl/.claude-plugin/**
