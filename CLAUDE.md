@@ -63,7 +63,10 @@ before consumers, refactor before feature; every commit compiles with
 its tests — `git rebase --exec 'go vet ./...' <base>` proves it, run on
 a clean tree and finished before anything else: `git tag` marks HEAD,
 and a stopped rebase leaves HEAD on the wrong commit. No Co-Authored-By
-trailers.
+trailer for an AI. A person's is kept: on the steflix runner, where agents
+commit as the stefgent app, a commit-msg hook adds Stefan as co-author so
+the commit counts on his profile (steflix-stacks, automation/claude-remote).
+Leave that line in; don't write it by hand.
 
 ## 3. Push
 
