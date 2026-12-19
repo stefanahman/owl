@@ -21,7 +21,6 @@
 2 *.go
 2 go.mod
 2 go.sum
-2 Makefile
 2 e2e/**
 1 owl/README.md
 2 owl/skills/*/modules/**
@@ -32,7 +31,8 @@
 2 .gitattributes
 2 .gitignore
 
-# CI, the release that rewrites the cask, and this map: tier 3.
+# CI, what it runs (the Makefile, by having no line), the release that
+# rewrites the cask, and this map: tier 3.
 3 .github/**
 3 .goreleaser.yaml
 
