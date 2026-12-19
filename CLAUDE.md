@@ -179,6 +179,29 @@ zsh -lc 'command -v owl; owl --version'   # and what his terminal answers
 ls -l ~/.eden/bin/owl                     # absent: the hotkeys run the cask too
 ```
 
+A cloud thread does not push the tag. It hands Stefan the release as
+one block he can paste into any terminal: every git command names the
+checkout, each step runs only when the one before it succeeded, and
+each wait is a command, not a comment. A block that assumed the owl
+checkout tagged steflix-stacks, and one with "once the release run is
+green" as a comment ran `eden update packages` before the cask existed.
+The minute after the release is for `brew update`: it skips a tap
+whose branch GitHub's API reports unchanged, and that answer is cached
+for 60 seconds (`cache-control: max-age=60`).
+
+```sh
+o=~/Development/owl; v=v0.10.1
+git -C $o checkout main && git -C $o pull --ff-only &&
+  [ "$(gh -R stefanahman/owl run list --workflow ci --branch main --limit 1 --json conclusion -q '.[0].conclusion')" = success ] &&
+  git -C $o tag -a $v -m "owl ${v#v}: <the batch, one line>" && git -C $o push origin $v &&
+  until id=$(gh -R stefanahman/owl run list --workflow release --branch $v --limit 1 --json databaseId -q '.[0].databaseId') && [ -n "$id" ]; do sleep 5; done &&
+  gh -R stefanahman/owl run watch --exit-status "$id" &&
+  sleep 60 && eden update packages &&
+  zsh -lc 'command -v owl; owl --version'
+```
+
+The thread then reads the run's log for the push to the tap, as above.
+
 Patch for fixes and additions, minor for a new command or config key
 (a removed key gets a migration error naming the new place — see
 parseConfig), major not yet.
